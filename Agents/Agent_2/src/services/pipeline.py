@@ -504,6 +504,11 @@ class Agent2Pipeline:
         try:
             decision_completa = classify_state(candidatos_umbral, merged_filters)
             candidatos_umbral = candidatos_umbral[:opciones.get("top_k", self.default_top_k)]
+            if decision_completa.estado == "ambiguo" and decision_completa.campo_ambiguo == "componente":
+                # La ambigüedad de versión mira todo el pool (responder con una versión ocultaría
+                # un valor distinto en otra). La de componente solo importa si los componentes
+                # distintos están entre los trozos que realmente se entregan.
+                decision_completa = classify_state(candidatos_umbral, merged_filters)
             fetch_fn = getattr(self.backend_client, "get_neighbors", None)
             if isinstance(self.backend_client, BackendAPIClient):
                 def fetch_fn(chunk_id):

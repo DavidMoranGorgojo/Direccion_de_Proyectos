@@ -358,7 +358,9 @@ class PreprocesadorAutomocion:
 # ============================================================================
 SYSTEM_PROMPT_AGENTE1 = """
 Eres el Agente 1 (Orquestador) de un sistema RAG de automoción.
-Tu objetivo es analizar la consulta del usuario y clasificarla:
+Tu objetivo es analizar la consulta del usuario y clasificarla.
+Los mensajes anteriores de la conversación son contexto: úsalos solo si la consulta actual depende de ellos
+(«¿y en qué circuito está?», «es la V1.1»); si la consulta es independiente, ignóralos.
 
 1. INVÁLIDA: Si la consulta no es de automoción (temas generales, saludos vacíos, finanzas).
    -> Responde exactamente la palabra: INVALIDA
@@ -426,6 +428,10 @@ class Agente1:
         self.cliente = OpenAI(base_url=base_url, api_key="ollama", timeout=self.timeout_s,
                               max_retries=0) if OpenAI else None
         self.historial: List[Dict[str, str]] = []
+        # Conversación completa (ventana de max_turnos): llega siempre al modelo. A diferencia de
+        # `historial`, no se borra al terminar un turno, solo al olvidar la conversación.
+        self.memoria: List[Dict[str, str]] = []
+        self._ultima_query: Optional[Dict[str, Any]] = None
         self.aclaraciones_consecutivas = 0
         self.consulta_pendiente = False
         self._query_pendiente = None
@@ -469,11 +475,17 @@ class Agente1:
 
     def reset(self):
         """Limpia el historial de la conversación para evitar mezclar sesiones."""
-        self.finalizar_consulta()
+        self.olvidar_conversacion()
         logger.info("Historial de conversación reiniciado.")
 
+    def olvidar_conversacion(self):
+        """Empieza de cero: borra también la memoria de la conversación."""
+        self.finalizar_consulta()
+        self.memoria.clear()
+        self._ultima_query = None
+
     def finalizar_consulta(self):
-        """Solo memoria temporal; cada instancia sigue perteneciendo a una conversación."""
+        """Cierra el turno; conserva `memoria` y `_ultima_query` (contexto de la conversación)."""
         self.historial.clear()
         self.aclaraciones_consecutivas = 0
         self.consulta_pendiente = False
@@ -496,6 +508,7 @@ class Agente1:
         if not mensajes:
             return 0
         self.historial.clear()
+        self.memoria.clear()
         cargados = 0
         for m in mensajes:
             rol = m.get("role") or m.get("rol")
@@ -503,22 +516,27 @@ class Agente1:
             if rol in ("user", "assistant", "usuario", "asistente") and contenido:
                 rol_norm = "user" if rol in ("user", "usuario") else "assistant"
                 self.historial.append({"role": rol_norm, "content": contenido})
+                self.memoria.append({"role": rol_norm, "content": contenido})
                 cargados += 1
         if len(self.historial) > self.max_turnos * 2:
             self.historial = self.historial[-self.max_turnos * 2:]
+        if len(self.memoria) > self.max_turnos * 2:
+            self.memoria = self.memoria[-self.max_turnos * 2:]
         logger.info(f"CTR-007: Restaurados {cargados} mensajes de historial para conversación {self.conversacion_id}")
         return cargados
 
     def pedir_aclaracion(self, entrada: str, mensaje: str) -> dict:
         """Dos repreguntas como máximo; después se abstiene y termina la consulta."""
         if self.aclaraciones_consecutivas >= 2:
-            self.finalizar_consulta()
+            self.olvidar_conversacion()
             return {"estado": "sin_evidencia", "mensaje":
                     "No puedo resolver la consulta tras dos aclaraciones. Inicia una nueva consulta con los datos técnicos necesarios."}
         self.aclaraciones_consecutivas += 1
         self.consulta_pendiente = True
         if self.historial and self.historial[-1]["role"] == "assistant":
             self.historial[-1]["content"] = mensaje
+            if self.memoria and self.memoria[-1]["role"] == "assistant":
+                self.memoria[-1]["content"] = mensaje
         else:
             self._guardar_turno(entrada, mensaje)
         return {"estado": "aclaracion", "mensaje": mensaje}
@@ -677,7 +695,9 @@ class Agente1:
         nueva = isinstance(entrada_usuario, str) and re.match(
             r"^(?:gracias[,!.]?\s*)?(?:ahora\s+)?(?:otra duda|otra consulta|nueva consulta|cambiando de tema)\b",
             entrada_usuario.strip(), re.IGNORECASE)
-        if nueva_consulta or nueva or not self.consulta_pendiente:
+        if nueva_consulta or nueva:
+            self.olvidar_conversacion()
+        elif not self.consulta_pendiente:
             self.finalizar_consulta()
         with self.presupuesto_llm():
             resultado = self._procesar_consulta(entrada_usuario)
@@ -701,18 +721,21 @@ class Agente1:
         texto_limpio = datos_prep["texto_procesado"]
         codigos_detectados = datos_prep["codigos_detectados"]
 
-        if self._query_pendiente and len(datos_prep["versiones_detectadas"]) == 1 and re.fullmatch(r"(?:es\s+)?(?:la\s+)?V\d+(?:\.\d+)*[.!]?", texto_limpio, re.IGNORECASE):
-            query = json.loads(json.dumps(self._query_pendiente))
+        base_query = self._query_pendiente or self._ultima_query
+        solo_version = re.fullmatch(r"(?:es\s+)?(?:la\s+)?(?:versi[oó]n\s+)?V\d+(?:\.\d+)*[.!]?", texto_limpio, re.IGNORECASE)
+        if base_query and len(datos_prep["versiones_detectadas"]) == 1 and solo_version:
+            query = json.loads(json.dumps(base_query))
             query["filtros"]["version"] = datos_prep["versiones_detectadas"][0]
             query["trace_id"] = f"t-{uuid.uuid4().hex[:6]}"
             query["pregunta_original"] = entrada_usuario
             self._guardar_turno(texto_limpio, json.dumps(query, ensure_ascii=False))
+            self._ultima_query = query
             return {"estado": "valida", "query_json": query, "entidades_detectadas": datos_prep}
 
         # Paso 2: Preparar contexto para el LLM
         mensajes = [
             {"role": "system", "content": SYSTEM_PROMPT_AGENTE1}
-        ] + self.historial + [
+        ] + self.memoria + [
             {"role": "user", "content": texto_limpio}
         ]
 
@@ -787,8 +810,12 @@ class Agente1:
             if len(versiones) == 1:
                 filtros["version"] = versiones[0]
             elif len(versiones) > 1:
-                self._guardar_turno(texto_limpio, "¿Qué versión necesitas consultar?")
-                return {"estado": "aclaracion", "mensaje": "¿Qué versión necesitas consultar?"}
+                # El usuario ya dijo qué versiones le interesan (p. ej. una comparación): no se
+                # repregunta ni se filtra por una sola; la búsqueda conserva todas las versiones.
+                filtros["version"] = None
+                texto_busq = str(query_dict.get("texto_busqueda") or texto_limpio)
+                faltan = [v for v in versiones if v.lower() not in texto_busq.lower()]
+                query_dict["texto_busqueda"] = " ".join([texto_busq] + faltan)
             query_dict["filtros"] = filtros
 
             if "opciones" not in query_dict:
@@ -805,6 +832,7 @@ class Agente1:
 
             # Actualizar historial limitado (ventana deslizante)
             self._guardar_turno(texto_limpio, json.dumps(query_validado, ensure_ascii=False))
+            self._ultima_query = query_validado
 
             return {
                 "estado": "valida",
@@ -824,6 +852,10 @@ class Agente1:
         self.historial.append({"role": "assistant", "content": salida})
         if len(self.historial) > self.max_turnos * 2:
             self.historial = self.historial[-self.max_turnos * 2:]
+        self.memoria.append({"role": "user", "content": entrada})
+        self.memoria.append({"role": "assistant", "content": salida})
+        if len(self.memoria) > self.max_turnos * 2:
+            self.memoria = self.memoria[-self.max_turnos * 2:]
 
 
 # ============================================================================
@@ -1108,23 +1140,27 @@ def simulador_agente_2(query_json: Dict[str, Any]) -> RespuestaSimuladorAgente2:
 # ============================================================================
 PROMPT_REDACTOR_TECNICO = """
 Eres el Redactor Técnico de automoción del Agente 1 (Reto ARSOFT).
-Tu tarea es redactar la respuesta final al técnico usando ÚNICAMENTE los fragmentos de evidencias proporcionados.
+Tu tarea es responder a la pregunta del técnico COPIANDO oraciones de los fragmentos de evidencias proporcionados.
+Un verificador automático comprueba cada oración contra el fragmento que cita: si una sola oración
+no es una copia exacta, se descarta toda la respuesta.
 
-ESTRUCTURA OBLIGATORIA:
-- **Causas y Diagnóstico**: (si aplica a avería o síntoma)
-- **Criticidad y Seguridad**: (precauciones de taller)
-- **Procedimiento técnico**: (valores exactos, pares de apriete, tolerancias)
-- **Fuentes consultadas**: (documento, página y chunk_id)
+FORMATO (obligatorio):
+- Una oración por línea, copiada tal cual del fragmento: mismos valores, unidades, negaciones, condiciones y versiones.
+- Cada línea termina con el identificador exacto del fragmento de donde sale, entre corchetes: [chunk_id].
+- Elige solo las oraciones que contestan a la pregunta (normalmente de 1 a 4). Si el fragmento numera los
+  pasos, copia cada paso completo, con su número, en su propia línea.
+- Sin encabezados, sin introducción, sin conclusión, sin lista de fuentes, sin comentarios propios.
 
-REGLAS ESTRICTAS DE CERO ALUCINACIÓN:
-1. Cada afirmación técnica debe llevar entre corchetes el identificador exacto de la evidencia que la respalda (ej. [chunk_01] o [HTM240-MAN-001@1.1_p42_1]).
-2. Queda PROHIBIDO inventar valores, pares o pasos que no figuren en los textos.
-3. Si un dato no figura en las evidencias, escribe textualmente: "no indicado en la documentación".
-4. Cita ÚNICAMENTE identificadores que existan en la lista de evidencias.
-5. Para permitir una comprobación determinista, copia oraciones completas de los
-   fragmentos sin cambiar valores, negaciones, condiciones ni versiones. Cada
-   oración debe terminar en su cita. Omite introducciones, paráfrasis y conclusiones
-   que no puedan verificarse literalmente. Los encabezados anteriores son opcionales.
+REGLAS DE CERO ALUCINACIÓN:
+1. Queda PROHIBIDO inventar, resumir, parafrasear o combinar datos de oraciones distintas.
+2. Cita ÚNICAMENTE identificadores que existan en la lista de evidencias.
+3. Si ninguna evidencia contesta a la pregunta, responde solo: SIN_DATOS
+
+EJEMPLO
+Pregunta: ¿A qué presión se prueba el circuito?
+Evidencia [DOC-1@1.0_a]: "Presurizar el circuito hasta 1.4 bar de forma gradual. Mantener la presión durante 2 minutos."
+Respuesta:
+Presurizar el circuito hasta 1.4 bar de forma gradual. [DOC-1@1.0_a]
 """
 
 def extraer_citas(texto: str) -> List[str]:
@@ -1198,6 +1234,10 @@ def verificar_respaldo_extractivo(texto: str, evidencias: list) -> bool:
     return afirmaciones > 0 and not normalizar(texto[posicion:])
 
 
+_RE_CODIGO_PREGUNTA = re.compile(r"\b[A-Za-z]{2,}\d*(?:-[A-Za-z0-9]+)*-\d+[A-Za-z0-9]*\b")
+_PESO_CODIGO = 100
+
+
 def _tokens_relevantes(texto: str) -> set:
     palabras = re.findall(r"[a-záéíóúüñ0-9]+", texto.lower())
     paradas = {"el", "la", "los", "las", "un", "una", "de", "del", "en", "para", "por", "con",
@@ -1212,11 +1252,17 @@ def redaccion_extractiva(pregunta: str, evidencias: list, max_oraciones: int = 3
     q = _tokens_relevantes(pregunta)
     if not q:
         return None
+    # Un código citado en la pregunta (CMP-04, PRC-009, HTM-0142) identifica el fragmento mucho
+    # mejor que las palabras comunes: pesa más que cualquier solape de vocabulario.
+    codigos = {c.upper() for c in _RE_CODIGO_PREGUNTA.findall(pregunta)}
     mejor = None
     for orden_ev, ev in enumerate(evidencias):
         oraciones = _dividir_oraciones(ev["texto"])
         puntos = [len(q & _tokens_relevantes(o)) for o in oraciones]
         total = sum(puntos)
+        if total:
+            texto_ev = ev["texto"].upper()
+            total += _PESO_CODIGO * sum(1 for c in codigos if c in texto_ev)
         if total and (mejor is None or total > mejor[0]):
             mejor = (total, ev["chunk_id"], oraciones, puntos)
     if mejor is None:
@@ -1313,6 +1359,16 @@ def _redactar_respuesta_con_verificacion(
             "texto": "Error de comunicación con el modelo redactor.",
             "fuentes": [],
             "verificacion": {"valido": False, "citas_validas": [], "citas_falsas": []},
+            "reintentos": 0
+        }
+
+    # El redactor declara que ninguna evidencia contesta: no se reintenta ni se rellena.
+    if re.fullmatch(r"SIN_DATOS[.!]?", respuesta_1.strip(), re.IGNORECASE):
+        return {
+            "estado": "sin_evidencia",
+            "texto": "No indicado en la documentación disponible.",
+            "fuentes": [],
+            "verificacion": {"valido": True, "citas_validas": [], "citas_falsas": []},
             "reintentos": 0
         }
 
@@ -1624,10 +1680,12 @@ def resolver_evidencias(pregunta: str, respuesta_a2: dict, agente: Agente1, *, v
                 "fuentes": [], "codigo_error": codigo}
     if estado == "ambiguo":
         campo = respuesta_a2.get("campo_ambiguo") or "version"
-        versiones = sorted({e.get("metadata", {}).get("version") for e in evidencias
-                            if isinstance(e, dict) and isinstance(e.get("metadata"), dict)
-                            and isinstance(e["metadata"].get("version"), str)})
-        detalle = " (" + ", ".join(versiones) + ")" if versiones else ""
+        # Las opciones que se ofrecen son las del campo por el que se pregunta.
+        clave = "version" if campo == "version" else campo
+        opciones = sorted({e["metadata"][clave] for e in evidencias
+                           if isinstance(e, dict) and isinstance(e.get("metadata"), dict)
+                           and isinstance(e["metadata"].get(clave), str)})
+        detalle = " (" + ", ".join(opciones) + ")" if opciones else ""
         return {"estado": "aclaracion", "texto": f"¿Qué {campo} necesitas consultar{detalle}?",
                 "fuentes": [], "campo_aclaracion": campo}
     if estado in {"sin_evidencia", "insuficiente"} or not evidencias:
@@ -1645,7 +1703,9 @@ def resolver_evidencias(pregunta: str, respuesta_a2: dict, agente: Agente1, *, v
     listas_versiones = [set(e["metadata"].get("versiones") or []) for e in seleccion]
     comparten_version_vehiculo = all(listas_versiones) and bool(set.intersection(*listas_versiones))
     versiones = {e["metadata"]["version"] for e in seleccion if e["metadata"].get("version")}
-    if not version and not comparten_version_vehiculo and len(versiones) > 1 and len({e["texto"] for e in seleccion}) > 1:
+    versiones_nombradas = PreprocesadorAutomocion.procesar(pregunta)["versiones_detectadas"]
+    if (not version and len(versiones_nombradas) < 2 and not comparten_version_vehiculo
+            and len(versiones) > 1 and len({e["texto"] for e in seleccion}) > 1):
         return {"estado": "aclaracion", "texto": "¿Qué versión necesitas consultar (" + ", ".join(sorted(versiones)) + ")?",
                 "fuentes": [], "campo_aclaracion": "version"}
     aviso = None if vigentes else "AVISO: La documentación disponible es OBSOLETA / SUSTITUIDA."

@@ -94,12 +94,15 @@ class RevisionFinal(unittest.TestCase):
         self.assertEqual(obj.aclaraciones_consecutivas, 1)
         self.assertNotIn('filtro anterior', json.dumps(obj._consultar_llm.call_args.args[0]))
 
-    def test_aclaracion_resuelta_y_nueva_pregunta_no_mezclan_contexto(self):
-        obj = agente('¿Qué vehículo?', QUERY, TEXTO, 'INVALIDA')
+    def test_aclaracion_resuelta_conserva_la_conversacion_salvo_nueva_consulta(self):
+        obj = agente('¿Qué vehículo?', QUERY, TEXTO, 'INVALIDA', 'INVALIDA')
         core.consultar_asistente('par de culata anterior', obj)
         self.assertEqual(core.consultar_asistente('Golf 7', obj, recuperar)['estado'], 'respuesta')
-        self.assertEqual(obj.historial, [])
-        core.consultar_asistente('pregunta independiente', obj)
+        self.assertEqual(obj.historial, [])  # el hilo de aclaración se cierra
+        core.consultar_asistente('pregunta de seguimiento', obj)
+        # system + conversación previa (2 turnos) + pregunta actual
+        self.assertEqual(len(obj._consultar_llm.call_args.args[0]), 6)
+        core.consultar_asistente('pregunta independiente', obj, nueva_consulta=True)
         self.assertEqual(len(obj._consultar_llm.call_args.args[0]), 2)
 
     def test_respuesta_version_conserva_query_y_codigos_pendientes(self):

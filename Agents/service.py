@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import re
 import time
 from collections import OrderedDict
 from contextlib import asynccontextmanager, suppress
@@ -20,6 +21,8 @@ from pydantic import BaseModel, Field
 from .agente1.core import Agente1, MODELO_LLM, OLLAMA_URL, consultar_asistente, simulador_agente_2
 
 try:
+    from .Agent_2.src.services.filter_vocab import (UNINDEXED_COMPONENTS, UNINDEXED_DOCUMENT_TYPES,
+                                                    adapt_explicit_filters)
     from .Agent_2.src.services.pipeline import recuperar_evidencias
     from .Agent_2.src.services.runtime import check_readiness
 except ImportError:
@@ -27,6 +30,40 @@ except ImportError:
 
 USE_REAL_AGENT2 = os.getenv("USE_REAL_AGENT2", "0").lower() in ("1", "true", "yes")
 FALLBACK_EXTRACTIVO = os.getenv("ARSOFT_FALLBACK_EXTRACTIVO", "1").lower() in ("1", "true", "yes")
+
+
+def consultar_agente2_real(query: dict) -> dict:
+    """Entrega al Agente 2 solo filtros de su vocabulario cerrado (CTR-004).
+
+    El Agente 2 rechaza la consulta entera ante un filtro desconocido y el modelo del
+    Agente 1 rellena ``componente`` con texto libre (``CMP-04``, ``termostato``). Ese
+    valor pasa a la búsqueda textual. Se retiran ``tipo_documento`` sin equivalente o
+    ``manual`` (valor por defecto del modelo, que oculta el catálogo DTC y boletines) y
+    una ``version`` sin forma de versión (``HTM-240``). Una versión inexistente (``V3``)
+    se conserva: el Agente 2 debe rechazarla en vez de ampliar la búsqueda.
+    """
+    filtros = dict(query["filtros"])
+    texto = query["texto_busqueda"]
+    validos, descartados = adapt_explicit_filters(filtros)
+    version = descartados.get("version")
+    if version is not None and not re.fullmatch(r"\s*[vV]?\d+(\.\d+)*\s*", version):
+        filtros["version"] = None
+    componente = descartados.get("componente")
+    if validos.get("componente") in UNINDEXED_COMPONENTS:
+        componente = filtros["componente"]
+    if componente is not None:
+        filtros["componente"] = None
+        if componente.strip().lower() not in texto.lower():
+            texto = f"{texto} {componente.strip()}"
+    # La reescritura del Agente 1 puede perder palabras que deciden qué trozo es relevante
+    # («después de cambiar el filtro»): la pregunta original acompaña a la búsqueda.
+    pregunta = query.get("pregunta_original")
+    if isinstance(pregunta, str) and pregunta.strip() and pregunta.strip().lower() not in texto.lower():
+        texto = f"{texto} {pregunta.strip()}"
+    tipo = validos.get("tipo_documento")
+    if "tipo_documento" in descartados or tipo == "manual" or tipo in UNINDEXED_DOCUMENT_TYPES:
+        filtros["tipo_documento"] = None
+    return recuperar_evidencias({**query, "texto_busqueda": texto, "filtros": filtros})
 
 
 def _crear_agente(cid: str) -> Agente1:
@@ -150,7 +187,7 @@ def query(data: Query):
                         "fuentes": [],
                         "codigo_error": "servicio_no_disponible",
                     }
-                agente2_impl = recuperar_evidencias
+                agente2_impl = consultar_agente2_real
             else:
                 agente2_impl = simulador_agente_2
 

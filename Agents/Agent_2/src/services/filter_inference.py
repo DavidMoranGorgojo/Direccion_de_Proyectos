@@ -33,7 +33,8 @@ from .filters import (
     normalize_key,
     normalize_version,
 )
-from .filter_vocab import adapt_explicit_filters
+from .filter_vocab import (UNINDEXED_COMPONENTS, UNINDEXED_DOCUMENT_TYPES,
+                           adapt_explicit_filters)
 
 
 _VERSION_RE = re.compile(
@@ -448,11 +449,12 @@ def infer_filters(text, catalog_dir=None, backend_client=None):
         filters["version"] = version
 
     component = infer_component(text)
-    if component is not None:
+    if component is not None and component not in UNINDEXED_COMPONENTS:
         filters["componente"] = component
 
-    document_types = infer_document_types(text)
-    if document_types is not None:
+    document_types = [kind for kind in infer_document_types(text) or []
+                      if kind not in UNINDEXED_DOCUMENT_TYPES]
+    if document_types:
         filters["tipo_documento"] = document_types
 
     codes = infer_codes(text, catalogs)

@@ -21,6 +21,10 @@ From: pytorch/pytorch@sha256:c8268a92a69bd500f8be0e665b2630ee006dadaf7bfbc242491
 
     python -m pip install --no-cache-dir -r /opt/arsoft/Agents/Agent_2/requirements.txt
 
+    # La imagen base trae torchvision/torchaudio compilados para su torch. Al actualizar
+    # torch quedan incompatibles y rompen la importación de transformers. No se usan.
+    python -m pip uninstall -y torchvision torchaudio
+
 %environment
     export PYTHONUNBUFFERED=1
     export PYTHONPATH=/opt/arsoft
@@ -54,3 +58,4 @@ From: pytorch/pytorch@sha256:c8268a92a69bd500f8be0e665b2630ee006dadaf7bfbc242491
 
 %test
     python -c 'import Agents.service'
+    python -c 'from FlagEmbedding import BGEM3FlagModel, FlagReranker'
