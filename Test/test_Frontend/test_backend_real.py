@@ -283,10 +283,12 @@ class TestFrontendContraBackendReal(unittest.TestCase):
         session.clear()
 
     def setUp(self):
+        from Backend.api.app import limite_consultas
         type(self).db = BaseDatosEnMemoria(self.usuarios)
         type(self).modo_agentes = "normal"
         type(self).recibidas = []
         sesiones._fallos.clear()
+        limite_consultas.reiniciar()
         session.clear()
         api.API_URL = self.url
         self._orig_consulta_path = api.CONSULTA_PATH
