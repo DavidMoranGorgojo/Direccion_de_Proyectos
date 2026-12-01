@@ -6,14 +6,17 @@ import tempfile
 import wave
 from pathlib import Path
 
-from faster_whisper import WhisperModel
 from PySide6.QtCore import QThread, Signal
 
-MAX_AUDIO_BYTES = 100_000_000
+# ~10 min a 16 kHz / ~3,5 min a 48 kHz (PCM 16 bit mono): acota el tiempo de transcripción en CPU.
+MAX_AUDIO_BYTES = 20_000_000
 
 
 @lru_cache(maxsize=1)
-def _load_model() -> WhisperModel:
+def _load_model():
+    # Import diferido: sin faster-whisper la ventana principal sigue arrancando.
+    from faster_whisper import WhisperModel
+
     return WhisperModel("base", device="cpu", compute_type="int8")
 
 
@@ -51,7 +54,7 @@ class TranscriptionWorker(QThread):
                     vad_filter=True,
                 )
                 text = " ".join(segment.text.strip() for segment in segments).strip()
-        except (OSError, RuntimeError, ValueError) as error:
+        except Exception as error:  # noqa: BLE001 - todo fallo debe llegar a la UI; si no, el botón queda bloqueado
             self.done.emit("", f"No se pudo transcribir el audio: {error}")
             return
 

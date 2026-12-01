@@ -424,10 +424,11 @@ class MainWindow(QMainWindow):
     def _start_recording(self) -> None:
         try:
             import sounddevice as sd
-        except ImportError:
+        except (ImportError, OSError) as error:  # OSError: falta la biblioteca del sistema PortAudio
             QMessageBox.warning(
                 self, "Transcripción de voz",
-                "Falta sounddevice. Instala las dependencias de Frontend para continuar.",
+                f"La captura de audio no está disponible ({error}). "
+                "Instala las dependencias de Frontend (y PortAudio en el sistema) para continuar.",
             )
             return
 
@@ -464,9 +465,8 @@ class MainWindow(QMainWindow):
         self.btn_mic.setToolTip("Detener y transcribir")
         self.btn_send.setEnabled(False)
 
-    def _on_audio_chunk(self, data, _frames, _time_info, status) -> None:
-        if status:
-            self._audio_capture_error = str(status)
+    def _on_audio_chunk(self, data, _frames, _time_info, _status) -> None:
+        # Un aviso puntual de PortAudio (p. ej. overflow) no invalida lo grabado: solo el límite de tamaño.
         if self._audio_capture_error:
             return
         chunk = data.copy().tobytes()
@@ -615,8 +615,6 @@ class MainWindow(QMainWindow):
                     self, "Transcripción de voz",
                     f"No se ha podido cerrar el micrófono correctamente: {error}",
                 )
-                e.ignore()
-                return
         for w in (self._worker, self._hist_worker, self._history_action_worker,
                   self._speech_worker, *self._rating_workers):
             if w is not None:
