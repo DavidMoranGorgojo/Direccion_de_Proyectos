@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# La línea siguiente acaba en '#' para funcionar aunque el archivo tenga finales CRLF de Windows.
+if grep -lq $'\r' "$0" "$(dirname "$0")"/*.sh 2>/dev/null; then echo "[ARSOFT] ERROR: scripts de apptainer/ con finales CRLF de Windows. Arréglalo con: sed -i 's/\r\$//' apptainer/*.sh  (o clona el repo desde Ubuntu)" >&2; exit 1; fi #
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${ARSOFT_LOCAL_ENV:-$HERE/.env.local}"

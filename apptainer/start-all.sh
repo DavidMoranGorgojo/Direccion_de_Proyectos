@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Levanta el stack local ARSOFT con Apptainer y abre el Frontend conectado.
+# La línea siguiente acaba en '#' para funcionar aunque el archivo tenga finales CRLF de Windows.
+if grep -lq $'\r' "$0" "$(dirname "$0")"/*.sh 2>/dev/null; then echo "[ARSOFT] ERROR: scripts de apptainer/ con finales CRLF de Windows. Arréglalo con: sed -i 's/\r\$//' apptainer/*.sh  (o clona el repo desde Ubuntu)" >&2; exit 1; fi #
 set -eo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
@@ -168,7 +170,7 @@ OLLAMA_URL=http://127.0.0.1:11434/v1
 OLLAMA_MODEL=qwen2.5:14b
 OLLAMA_TIMEOUT_S=150
 OLLAMA_REASONING_EFFORT=none
-USE_REAL_AGENT2=1
+USE_REAL_AGENT2=0
 BACKEND_URL=http://127.0.0.1:8000
 AGENT2_BACKEND_BASE_URL=http://127.0.0.1:8000
 ARSOFT_ENV=production
@@ -179,7 +181,7 @@ fi
 chmod 600 "$ENV_FILE" "$AGENTS_ENV"
 OLLAMA_TIMEOUT_S=150
 OLLAMA_REASONING_EFFORT=none
-USE_REAL_AGENT2=1
+USE_REAL_AGENT2=0
 BACKEND_URL=http://127.0.0.1:8000
 # shellcheck disable=SC1090
 source <(sed 's/\r$//' "$AGENTS_ENV")
