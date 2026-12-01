@@ -154,19 +154,8 @@ def query(data: Query):
             else:
                 agente2_impl = simulador_agente_2
 
+            # CTR-003: Backend registra el turno en POST /consulta; Agentes no envía registros.
             result = consultar_asistente(data.pregunta, current.agent, agente2=agente2_impl)
-
-            # CTR-003: Registro automático de consulta y trazabilidad en Backend
-            with suppress(Exception):
-                from .agente1.cliente_backend import ClienteBackendAgentes
-                ClienteBackendAgentes().registrar_turno({
-                    "trace_id": result.get("trace_id", uuid4().hex),
-                    "conversacion_id": cid,
-                    "pregunta": data.pregunta,
-                    "estado": result.get("estado"),
-                    "codigo_error": result.get("codigo_error", ""),
-                    "fuentes": [f.get("chunk_id") if isinstance(f, dict) else str(f) for f in result.get("fuentes", [])],
-                })
     finally:
         with lock:
             current.touched = time.monotonic()

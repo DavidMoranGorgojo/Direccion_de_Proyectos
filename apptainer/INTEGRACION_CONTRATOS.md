@@ -64,7 +64,8 @@ Los errores CTR-002 usan `{"codigo", "mensaje", ...}`: 400 `peticion_invalida` (
 
 ## Operación de Agentes y límites conocidos
 
-- La auditoría JSONL se escribe en `ARSOFT_AUDIT_PATH`; en Apptainer apunta al volumen persistente `/models/state/agente1_registros.jsonl`. No hay política de retención o rotación configurada: antes de una operación prolongada debe fijarla el responsable del despliegue.
+- CTR-003: Backend es el único responsable de persistir cada consulta (`aplicacion.registro_consulta`, dentro de `POST /consulta`). Agentes no envía registros al Backend (no existe `POST /registros`) y solo lee el historial con `GET /chats/{id}` y el token de servicio (CTR-007), una vez por sesión.
+- La auditoría técnica JSONL de Agentes (una línea por `trace_id`) se escribe en `ARSOFT_AUDIT_PATH`; en Apptainer apunta al volumen persistente `/models/state/agente1_registros.jsonl`. No hay política de retención o rotación configurada: antes de una operación prolongada debe fijarla el responsable del despliegue.
 - Las sesiones en memoria vencen tras 30 minutos sin actividad y se purgan cada minuto. El máximo es 1024: al llegar al límite se expulsa la sesión inactiva más antigua; si todas están ocupadas, Agentes devuelve 503 y Backend informa `servicio_no_disponible`.
 - El valor por defecto del proceso Python (`USE_REAL_AGENT2=0`) habilita el simulador local. El arranque integrado con `apptainer/start-all.sh` fuerza `USE_REAL_AGENT2=1` y la comprobación `/ready` verifica el modo y la disponibilidad del pipeline real. No se debe presentar el modo simulado como prueba de recuperación real.
 
