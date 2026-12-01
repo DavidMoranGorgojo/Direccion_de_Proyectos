@@ -66,6 +66,12 @@ if [[ "$schema_ok" != "t" ]]; then
   exit 1
 fi
 if ! grep -q '^arsoft-api[[:space:]]' <<< "$instances"; then
+  # Variables opcionales del Backend: con --cleanenv solo llegan al contenedor si local.env les da
+  # valor; si no, el Backend usa sus valores por defecto (ver Backend/readme.md).
+  for name in ARSOFT_SESSION_MINUTES ARSOFT_CONSULTAS_POR_MINUTO ARSOFT_VALORACIONES_POR_MINUTO \
+              BUSQUEDA_K_MAX FORWARDED_ALLOW_IPS; do
+    if [[ -n "${!name:-}" ]]; then export "APPTAINERENV_$name=${!name}"; fi
+  done
   APPTAINERENV_ARSOFT_SERVICE_TOKEN="${ARSOFT_SERVICE_TOKEN:-}" \
   APPTAINERENV_ARSOFT_JWT_SECRET="${ARSOFT_JWT_SECRET:-}" \
   APPTAINERENV_DATABASE_URL="$DATABASE_URL" \
