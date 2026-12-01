@@ -112,5 +112,149 @@ class RutasRealesDelBackend(unittest.TestCase):
             self.assertFalse(hasattr(ClienteBackendAgentes, muerto), f"{muerto} apunta a una ruta inexistente")
 
 
+class _ServidorModels:
+    """Servidor local que imita GET /v1/models del clúster y anota las rutas pedidas."""
+
+    def __init__(self, status=200, ids=("rapido", "potente")):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        import threading
+
+        rutas = self.rutas = []
+
+        class Manejador(BaseHTTPRequestHandler):
+            def do_GET(self):
+                rutas.append((self.path, self.headers.get("Authorization")))
+                cuerpo = json.dumps({"data": [{"id": i} for i in ids]}).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(cuerpo)))
+                self.end_headers()
+                self.wfile.write(cuerpo)
+
+            do_POST = do_GET
+
+            def log_message(self, *args):
+                pass
+
+        self.server = HTTPServer(("127.0.0.1", 0), Manejador)
+        self.url = f"http://127.0.0.1:{self.server.server_port}/v1"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class DisponibilidadLegio(unittest.TestCase):
+    def comprobar(self, servidor, **kw):
+        from Agents.agente1.cliente_cluster import comprobar_disponibilidad_legio
+        return comprobar_disponibilidad_legio(base_url=servidor.url, api_key="clave-de-prueba", **kw)
+
+    def test_operativo_sin_inferencia(self):
+        with _ServidorModels() as srv:
+            self.assertEqual(self.comprobar(srv), {"ok": True, "estado": "operativo"})
+        self.assertEqual(srv.rutas, [("/v1/models", "Bearer clave-de-prueba")])
+
+    def test_clave_rechazada(self):
+        with _ServidorModels(status=401) as srv:
+            self.assertEqual(self.comprobar(srv)["estado"], "sin_autorizacion")
+
+    def test_rol_no_publicado(self):
+        with _ServidorModels(ids=("rapido",)) as srv:
+            self.assertEqual(self.comprobar(srv)["estado"], "modelo_no_encontrado")
+
+    def test_servidor_sin_listado_de_modelos(self):
+        with _ServidorModels(status=404) as srv:
+            self.assertEqual(self.comprobar(srv), {"ok": True, "estado": "alcanzable"})
+
+    def test_error_del_servidor(self):
+        with _ServidorModels(status=502) as srv:
+            self.assertEqual(self.comprobar(srv)["estado"], "no_disponible")
+
+    def test_sin_clave_y_sin_tunel(self):
+        from Agents.agente1.cliente_cluster import comprobar_disponibilidad_legio
+        with patch("Agents.agente1.cliente_cluster.resolver_api_key", return_value=None):
+            self.assertEqual(comprobar_disponibilidad_legio(base_url="http://127.0.0.1:9/v1")["estado"],
+                             "sin_credenciales")
+        self.assertEqual(comprobar_disponibilidad_legio(base_url="http://127.0.0.1:9/v1", api_key="k",
+                                                        timeout_s=0.2)["estado"], "tunel_inactivo")
+
+
+class SaludAgentes(unittest.TestCase):
+    def setUp(self):
+        from Agents import service
+        self.service = service
+        service._modelos_a2_verificados = False
+
+    def salud(self):
+        resp = self.service.health()
+        if isinstance(resp, dict):
+            return 200, resp
+        return resp.status_code, json.loads(resp.body)
+
+    def test_legio_configurado_no_consulta_ollama(self):
+        with patch.dict("os.environ", {"LLM_PROVIDER": "legio"}), \
+                patch.object(self.service, "USE_REAL_AGENT2", False), \
+                patch.object(self.service, "comprobar_disponibilidad_legio",
+                             return_value={"ok": True, "estado": "operativo"}), \
+                patch.object(self.service.httpx, "get") as ollama:
+            codigo, cuerpo = self.salud()
+        ollama.assert_not_called()
+        self.assertEqual(codigo, 200)
+        self.assertEqual((cuerpo["proveedor"], cuerpo["llm"], cuerpo["recuperacion"]),
+                         ("legio", "operativo", "mock"))
+
+    def test_legio_caido_devuelve_503(self):
+        with patch.dict("os.environ", {"LLM_PROVIDER": "legio"}), \
+                patch.object(self.service, "USE_REAL_AGENT2", False), \
+                patch.object(self.service, "comprobar_disponibilidad_legio",
+                             return_value={"ok": False, "estado": "tunel_inactivo"}):
+            codigo, cuerpo = self.salud()
+        self.assertEqual(codigo, 503)
+        self.assertEqual(cuerpo["llm"], "tunel_inactivo")
+
+    def test_ollama_operativo_y_caido(self):
+        import httpx
+        modelos = Mock(json=Mock(return_value={"data": [{"id": self.service.MODELO_LLM}]}),
+                       raise_for_status=Mock())
+        with patch.dict("os.environ", {"LLM_PROVIDER": "", "LLM_BASE_URL": ""}), \
+                patch.object(self.service, "OLLAMA_URL", "http://127.0.0.1:11434/v1"), \
+                patch.object(self.service, "USE_REAL_AGENT2", False):
+            with patch.object(self.service.httpx, "get", return_value=modelos):
+                self.assertEqual(self.salud()[0], 200)
+            with patch.object(self.service.httpx, "get", side_effect=httpx.ConnectError("x")):
+                codigo, cuerpo = self.salud()
+        self.assertEqual((codigo, cuerpo["proveedor"], cuerpo["llm"]), (503, "ollama", "no_disponible"))
+
+    def test_agente2_infiere_solo_hasta_verificar_modelos(self):
+        llamadas = []
+
+        def readiness(load_models=True):
+            llamadas.append(load_models)
+            return {"status": "ok" if load_models else "partial", "indice": "v1", "codigo_error": ""}
+
+        with patch.object(self.service, "USE_REAL_AGENT2", True), \
+                patch.object(self.service, "recuperar_evidencias", Mock()), \
+                patch.object(self.service, "check_readiness", side_effect=readiness, create=True), \
+                patch.object(self.service, "_salud_llm", return_value=("legio", {"ok": True, "estado": "operativo"})):
+            resultados = [self.salud() for _ in range(3)]
+        self.assertEqual(llamadas, [True, False, False])
+        self.assertEqual([c for c, _ in resultados], [200, 200, 200])
+        self.assertEqual(resultados[-1][1]["indice"], "v1")
+
+    def test_agente2_sin_indice_devuelve_503(self):
+        with patch.object(self.service, "USE_REAL_AGENT2", True), \
+                patch.object(self.service, "recuperar_evidencias", Mock()), \
+                patch.object(self.service, "check_readiness", create=True,
+                             return_value={"status": "unavailable", "codigo_error": "indice_no_disponible"}), \
+                patch.object(self.service, "_salud_llm", return_value=("legio", {"ok": True, "estado": "operativo"})):
+            codigo, cuerpo = self.salud()
+        self.assertEqual((codigo, cuerpo["agente2"], cuerpo["codigo_error"]),
+                         (503, "unavailable", "indice_no_disponible"))
+
+
 if __name__ == "__main__":
     unittest.main()
