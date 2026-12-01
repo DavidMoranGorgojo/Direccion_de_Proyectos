@@ -31,7 +31,8 @@ From: python@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e
         libxcb-render-util0 \
         libxcb-xinerama0 \
         libxcb-xfixes0 \
-        libx11-xcb1 && \
+        libx11-xcb1 \
+        libportaudio2 && \
     rm -rf /var/lib/apt/lists/*
 
     python -m pip install --no-cache-dir \
@@ -54,4 +55,4 @@ From: python@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e
 %test
     # Se ejecuta al final de la construcción: falla el build si la imagen no arranca.
     cd /opt/arsoft/frontend
-    QT_QPA_PLATFORM=offscreen python -c "import PySide6.QtWidgets, config, services.api as api; print('Frontend OK, modo simulado:', api.is_mock())"
+    QT_QPA_PLATFORM=offscreen python -c "import PySide6.QtWidgets, config, services.api as api, services.speech; print('Frontend OK, modo simulado:', api.is_mock())"

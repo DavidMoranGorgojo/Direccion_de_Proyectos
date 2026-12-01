@@ -15,6 +15,7 @@ from models.message import ROLE_USER, Message
 from models.response import Response
 from paths import UI_FILE, icon, image
 from services import api
+from services.speech import MAX_AUDIO_BYTES, TranscriptionWorker
 
 MAX_BUBBLE_RATIO = 0.80
 MAX_BUBBLE_PX = 780
@@ -52,6 +53,7 @@ class MainWindow(QMainWindow):
         self.conversation_list: QListWidget = f(QListWidget, "conversationList")
         self.btn_new: QPushButton = f(QPushButton, "btnNewChat")
         self.btn_send: QPushButton = f(QPushButton, "btnSend")
+        self.btn_mic: QPushButton = f(QPushButton, "btnMic")
         self.prompt: QPlainTextEdit = f(QPlainTextEdit, "promptInput")
         self.scroll: QScrollArea = f(QScrollArea, "chatScroll")
         self.chat_layout: QVBoxLayout = f(QVBoxLayout, "chatLayout")
@@ -70,6 +72,7 @@ class MainWindow(QMainWindow):
         self.btn_new.setIcon(QIcon(icon("plus.svg")))
         self.btn_send.setIcon(QIcon(icon("send.svg")))
         self.btn_send.setIconSize(QSize(20, 20))
+        self.btn_mic.setAccessibleName("Grabar consulta de voz")
         self._mock = api.is_mock()
         if self._mock:
             self.mode_label.setText("⚠ Modo simulado: sin backend conectado.\n"
@@ -83,12 +86,20 @@ class MainWindow(QMainWindow):
         self._typing: ChatMessage | None = None
         self._worker: api.ChatWorker | None = None
         self._hist_worker: api.HistoryWorker | None = None
+        self._speech_worker: TranscriptionWorker | None = None
+        self._audio_stream = None
+        self._audio_chunks: list[bytes] = []
+        self._audio_bytes = 0
+        self._audio_sample_rate = 0
+        self._audio_capture_error = ""
+        self._sounddevice = None
         self._rating_workers: list[api.RatingWorker] = []
         self._history_action_worker: api.HistoryActionWorker | None = None
 
         # --- señales ---
         self.btn_new.clicked.connect(self.new_chat)
         self.btn_send.clicked.connect(self.send)
+        self.btn_mic.clicked.connect(self._toggle_recording)
         self.conversation_list.currentItemChanged.connect(self._on_select)
         self._filter = _EnterToSend(self.send)
         self.prompt.installEventFilter(self._filter)
@@ -103,6 +114,7 @@ class MainWindow(QMainWindow):
         """GET /chats (CTR-006) en un hilo aparte, con estado de carga."""
         self.mode_label.setText("Cargando historial…")
         self.btn_send.setEnabled(False)
+        self.btn_mic.setEnabled(False)
         self._hist_worker = api.HistoryWorker()
         self._hist_worker.done.connect(self._on_history)
         self._set_history_actions_enabled(False)
@@ -128,6 +140,7 @@ class MainWindow(QMainWindow):
                 self.new_chat()
             self._refresh_list()
             self.btn_send.setEnabled(True)
+            self.btn_mic.setEnabled(True)
             return
         if res.session_expired:
             QMessageBox.information(self, "Sesión caducada", res.error)
@@ -135,6 +148,7 @@ class MainWindow(QMainWindow):
             return
         self.mode_label.setText("No se ha podido cargar el historial.")
         self.btn_send.setEnabled(True)
+        self.btn_mic.setEnabled(True)
         self._set_history_actions_enabled(True)
         if QMessageBox.warning(self, "Historial", f"{res.error}\n¿Quieres reintentarlo?",
                                QMessageBox.Retry | QMessageBox.Cancel) == QMessageBox.Retry:
@@ -400,11 +414,132 @@ class MainWindow(QMainWindow):
         h = int(self.prompt.document().size().height()) + 14
         self.prompt.setFixedHeight(max(40, min(140, h)))
 
+    # ------------------------------------------------------- entrada por voz
+    def _toggle_recording(self) -> None:
+        if self._audio_stream is None:
+            self._start_recording()
+        else:
+            self._stop_recording()
+
+    def _start_recording(self) -> None:
+        try:
+            import sounddevice as sd
+        except (ImportError, OSError) as error:  # OSError: falta la biblioteca del sistema PortAudio
+            QMessageBox.warning(
+                self, "Transcripción de voz",
+                f"La captura de audio no está disponible ({error}). "
+                "Instala las dependencias de Frontend (y PortAudio en el sistema) para continuar.",
+            )
+            return
+
+        stream = None
+        try:
+            device = sd.query_devices(kind="input")
+            self._audio_sample_rate = int(device["default_samplerate"])
+            self._audio_chunks = []
+            self._audio_bytes = 0
+            self._audio_capture_error = ""
+            stream = sd.InputStream(
+                samplerate=self._audio_sample_rate,
+                channels=1,
+                dtype="int16",
+                callback=self._on_audio_chunk,
+            )
+            stream.start()
+        except (sd.PortAudioError, KeyError, RuntimeError, ValueError) as error:
+            cleanup_error = ""
+            if stream is not None:
+                try:
+                    stream.close()
+                except (sd.PortAudioError, RuntimeError) as close_error:
+                    cleanup_error = f" Además, no se pudo liberar el micrófono: {close_error}"
+            QMessageBox.warning(
+                self, "Micrófono no disponible",
+                f"No se ha podido iniciar la grabación: {error}.{cleanup_error}",
+            )
+            return
+
+        self._sounddevice = sd
+        self._audio_stream = stream
+        self.btn_mic.setText("■")
+        self.btn_mic.setToolTip("Detener y transcribir")
+        self.btn_send.setEnabled(False)
+
+    def _on_audio_chunk(self, data, _frames, _time_info, _status) -> None:
+        # Un aviso puntual de PortAudio (p. ej. overflow) no invalida lo grabado: solo el límite de tamaño.
+        if self._audio_capture_error:
+            return
+        chunk = data.copy().tobytes()
+        if self._audio_bytes + len(chunk) > MAX_AUDIO_BYTES:
+            self._audio_capture_error = "La grabación es demasiado larga. Graba un audio más corto."
+            return
+        self._audio_chunks.append(chunk)
+        self._audio_bytes += len(chunk)
+
+    def _stop_recording(self) -> None:
+        stream, self._audio_stream = self._audio_stream, None
+        try:
+            stream.stop()
+            stream.close()
+        except (OSError, RuntimeError) as error:
+            QMessageBox.warning(
+                self, "Transcripción de voz",
+                f"No se ha podido finalizar la grabación: {error}",
+            )
+            self._reset_microphone_button()
+            self._audio_chunks = []
+            self.btn_send.setEnabled(self._worker is None and self._hist_worker is None)
+            return
+
+        if self._audio_capture_error:
+            QMessageBox.warning(
+                self, "Transcripción de voz",
+                f"Se ha producido un problema durante la grabación: {self._audio_capture_error}",
+            )
+            self._reset_microphone_button()
+            self._audio_chunks = []
+            self.btn_send.setEnabled(self._worker is None and self._hist_worker is None)
+            return
+
+        self._reset_microphone_button()
+        self.btn_mic.setEnabled(False)
+        self.btn_mic.setText("…")
+        self.btn_mic.setToolTip("Transcribiendo audio")
+        worker = TranscriptionWorker(
+            b"".join(self._audio_chunks), self._audio_sample_rate,
+        )
+        self._audio_chunks = []
+        self._speech_worker = worker
+        worker.done.connect(self._on_transcription_done)
+        worker.start()
+
+    def _reset_microphone_button(self) -> None:
+        self.btn_mic.setText("🎙")
+        self.btn_mic.setToolTip("Grabar consulta de voz")
+
+    def _on_transcription_done(self, text: str, error: str) -> None:
+        worker, self._speech_worker = self._speech_worker, None
+        if worker is not None:
+            worker.wait()
+        self._reset_microphone_button()
+        self.btn_mic.setEnabled(self._worker is None and self._hist_worker is None)
+        self.btn_send.setEnabled(self._worker is None and self._hist_worker is None)
+        if error:
+            QMessageBox.warning(self, "Transcripción de voz", error)
+            return
+
+        current_text = self.prompt.toPlainText()
+        self.prompt.setPlainText(
+            f"{current_text.rstrip()}\n{text}" if current_text.strip() else text
+        )
+        self.prompt.setFocus()
+
     # -------------------------------------------------------------- envío
     def send(self) -> None:
         # CTR-001: la pregunta llega a Agentes EXACTAMENTE como se escribió (sin strip ni recortes).
         text = self.prompt.toPlainText()
-        if not text.strip() or self._worker is not None or self.current is None:
+        if (not text.strip() or self._worker is not None or self._speech_worker is not None
+                or self._audio_stream is not None or self.current is None):
             return
         if self._hist_worker is not None:         # mientras carga el historial
             return
@@ -457,19 +592,31 @@ class MainWindow(QMainWindow):
 
     def _set_busy(self, busy: bool) -> None:
         self.btn_send.setEnabled(not busy)
+        self.btn_mic.setEnabled(not busy and self._speech_worker is None)
         self._set_history_actions_enabled(not busy)
 
     def _logout(self) -> None:
         if (self._worker is not None or self._hist_worker is not None
-                or self._history_action_worker is not None):
+                or self._history_action_worker is not None or self._speech_worker is not None
+                or self._audio_stream is not None):
             QMessageBox.information(self, "Cerrar sesión",
                                     "Espera a que termine la operación en curso.")
             return
         self.logged_out.emit()
 
     def closeEvent(self, e):
+        if self._audio_stream is not None:
+            stream, self._audio_stream = self._audio_stream, None
+            try:
+                stream.stop()
+                stream.close()
+            except (self._sounddevice.PortAudioError, OSError, RuntimeError) as error:
+                QMessageBox.warning(
+                    self, "Transcripción de voz",
+                    f"No se ha podido cerrar el micrófono correctamente: {error}",
+                )
         for w in (self._worker, self._hist_worker, self._history_action_worker,
-                  *self._rating_workers):
+                  self._speech_worker, *self._rating_workers):
             if w is not None:
-                w.wait(3000)
+                w.wait(35000 if w is self._speech_worker else 3000)
         super().closeEvent(e)

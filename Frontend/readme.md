@@ -87,6 +87,7 @@ La ventana muestra el aviso *"Modo simulado: sin backend conectado"* mientras se
 Notas:
 - **HTTPS obligatorio** fuera de `localhost`, `127.0.0.1` o dominios `*.local`. Solo para pruebas puede desactivarse con `ARSOFT_ALLOW_HTTP=1`.
 - Con `ARSOFT_MODO=real` y sin `ARSOFT_API_URL` la aplicación **no** pasa al simulador: muestra el error *"Modo real sin servidor configurado"*.
+- El botón de micrófono transcribe localmente con `faster-whisper` (modelo `base`, CPU). No necesita clave ni envía el audio a una API. La primera transcripción necesita Internet para descargar el modelo; después queda en caché y el audio se procesa en el equipo. Pulsa una vez para grabar y otra para detener; revisa el texto transcrito antes de enviarlo al chat.
 - Con Apptainer (`apptainer/run-frontend.sh`) basta con exportar las variables antes de lanzar el script; las variables del sistema tienen prioridad sobre los `.env`.
 - Los `.env` reales no se suben a git (están en `.gitignore`); solo se sube la plantilla `.env.example`.
 
@@ -133,6 +134,7 @@ Las pruebas unitarias y de integración del Frontend se ubican en `Test/test_Fro
 - **`Test/test_Frontend/test_interfaz_usuario.py`**:
   - Formulario de Login (`LoginWindow`): validación de campos vacíos, limpieza de errores en `textChanged`, alternancia de visibilidad de contraseña (Password/Normal), estados de carga y bloqueo (`_set_busy`), emisión de `authenticated` y función `reset()`.
   - Ventana Principal (`MainWindow`): renderizado inicial de cabecera y usuario, estado vacío al iniciar chat, creación y reutilización de conversaciones vacías en `new_chat`, selección y renderizado del historial, ordenación cronológica, renombrado y borrado de chats persistidos, envío con generación automática de título (truncado a 40 caracteres con elipsis), filtro de teclado (Enter para enviar vs Shift+Enter para salto de línea), eliminación de burbuja de typing al responder y bloqueo de acciones durante peticiones en curso.
+  - Entrada por voz: inserción de la transcripción sin perder texto ya escrito y procesamiento del WAV con un modelo local simulado en la prueba.
   - Componentes visuales (`ChatMessage`, `SourceCard`, `ConversationItem`): renderizado de burbujas de usuario y asistente, asignación de badges según estado (`aclaracion`, `sin_evidencia`, `fuera_de_ambito`, `error`), acciones de renombrado y borrado en los chats persistidos, tarjetas de fuentes documentales con aviso de obsolescencia y formateo relativo de fechas (`Hoy HH:MM` vs `DD/MM/AAAA`).
   - Coordinador de aplicación (`App` en `main.py`): flujo completo de navegación y ciclo de vida login → chat → logout → login con almacenamiento y limpieza del estado de sesión.
 

@@ -333,6 +333,31 @@
              </widget>
             </item>
             <item>
+             <widget class="QPushButton" name="btnMic">
+              <property name="minimumSize">
+               <size>
+                <width>40</width>
+                <height>40</height>
+               </size>
+              </property>
+              <property name="maximumSize">
+               <size>
+                <width>40</width>
+                <height>40</height>
+               </size>
+              </property>
+              <property name="cursor">
+               <cursorShape>PointingHandCursor</cursorShape>
+              </property>
+              <property name="toolTip">
+               <string>Grabar consulta de voz</string>
+              </property>
+              <property name="text">
+               <string>🎙</string>
+              </property>
+             </widget>
+            </item>
+            <item>
              <widget class="QPushButton" name="btnSend">
               <property name="minimumSize">
                <size>

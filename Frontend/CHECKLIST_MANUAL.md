@@ -47,6 +47,7 @@ Esta lista de verificación detalla el protocolo paso a paso para realizar prueb
 | **WN-06** | Botón «Nuevo chat» | Pulsar el botón «+ Nuevo chat». | Si el chat actual ya tiene mensajes, crea una conversación vacía y la selecciona. Si el chat actual ya estaba vacío, lo reutiliza sin duplicar chats vacíos. | [ ] |
 | **WN-07** | Renombrar conversación | Pulsar el icono de edición de un chat persistido, introducir un título válido y aceptar. | El título se actualiza en la lista y, si el chat está seleccionado, en la cabecera. Un título vacío o superior a 200 caracteres no se envía. | [ ] |
 | **WN-08** | Eliminar conversación | Pulsar el icono de borrar; probar primero cancelar y luego confirmar. | Cancelar conserva el chat. Al confirmar, se elimina del historial; si estaba abierto, se selecciona otro chat o se crea uno nuevo vacío. | [ ] |
+| **WN-09** | Dictado por voz local | Con dependencias instaladas, pulsar el micrófono, decir una consulta en español y volver a pulsarlo para detener. | La grabación se transcribe localmente con `faster-whisper`; la primera vez se necesita Internet para descargar el modelo. El texto aparece editable en el campo y no se envía hasta pulsar «Enviar». No requiere clave API. | [ ] |
 
 ---
 
