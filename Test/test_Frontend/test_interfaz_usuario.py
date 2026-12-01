@@ -53,6 +53,7 @@ from models.response import (  # noqa: E402
 )
 from models.source import Source  # noqa: E402
 from services import api, auth, session  # noqa: E402
+from services.speech import TranscriptionWorker  # noqa: E402
 from views.login_window import LoginWindow  # noqa: E402
 from views.main_window import MainWindow, _EnterToSend  # noqa: E402
 
@@ -286,6 +287,30 @@ class TestMainWindowUI(unittest.TestCase):
 
         self.assertIsNone(self.window._worker)
         self.assertEqual(len(self.window.current.messages), mensajes_iniciales)
+
+    def test_main_window_transcripcion_se_inserta_sin_perder_texto_existente(self):
+        self.window.prompt.setPlainText("Consulta escrita")
+        self.window._on_transcription_done("texto reconocido", "")
+
+        self.assertEqual(self.window.prompt.toPlainText(), "Consulta escrita\ntexto reconocido")
+        self.assertTrue(self.window.btn_mic.isEnabled())
+        self.assertTrue(self.window.btn_send.isEnabled())
+
+    def test_transcription_worker_procesa_wav_con_modelo_local(self):
+        model = MagicMock()
+        model.transcribe.return_value = ([MagicMock(text=" consulta reconocida ")], None)
+        worker = TranscriptionWorker(b"\x00\x00", 16000)
+        results = []
+        worker.done.connect(lambda text, error: results.append((text, error)))
+
+        with patch("services.speech._load_model", return_value=model):
+            worker.run()
+
+        model.transcribe.assert_called_once()
+        self.assertEqual(Path(model.transcribe.call_args.args[0]).name, "consulta.wav")
+        self.assertEqual(model.transcribe.call_args.kwargs,
+                         {"language": "es", "vad_filter": True})
+        self.assertEqual(results, [("consulta reconocida", "")])
 
     def test_main_window_envio_mensaje_valido_y_generacion_titulo(self):
         """Al enviar el primer mensaje se quita el estado vacío, se actualiza el título y se añade la burbuja."""

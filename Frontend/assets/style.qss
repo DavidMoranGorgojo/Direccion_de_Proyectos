@@ -83,6 +83,9 @@ QFrame#inputWrapper { background: #171b25; }
 QFrame#inputBar { background: #1e2330; border: 1px solid #2f3541; border-radius: 22px; }
 QFrame#inputBar:focus-within { border: 1px solid #0893fa; }
 QPlainTextEdit#promptInput { background: transparent; border: none; color: #e6e8ec; selection-background-color: #0893fa; }
+QPushButton#btnMic { background: #2b313c; border: none; border-radius: 20px; font-size: 18px; }
+QPushButton#btnMic:hover { background: #3a4250; }
+QPushButton#btnMic:disabled { background: #2a303b; color: #7b8494; }
 QPushButton#btnSend { background: #0893fa; border: none; border-radius: 20px; }
 QPushButton#btnSend:hover { background: #2aa3ff; }
 QPushButton#btnSend:disabled { background: #2a303b; }
