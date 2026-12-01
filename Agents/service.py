@@ -1,6 +1,7 @@
 """Servicio HTTP de Agentes con recuperación real o simulación explícita."""
 
 import asyncio
+import logging
 import os
 import time
 from collections import OrderedDict
@@ -27,6 +28,7 @@ except ImportError:
 
 USE_REAL_AGENT2 = os.getenv("USE_REAL_AGENT2", "0").lower() in ("1", "true", "yes")
 FALLBACK_EXTRACTIVO = os.getenv("ARSOFT_FALLBACK_EXTRACTIVO", "1").lower() in ("1", "true", "yes")
+logger = logging.getLogger("AgentsService")
 
 
 def _crear_agente(cid: str) -> Agente1:
@@ -179,12 +181,29 @@ def query(data: Query):
     if result["estado"] == "error":
         if not result.get("codigo_error"):
             result["codigo_error"] = "error_verificacion"
-        # No exponer detalles internos del modelo o del transporte. Para fallos de verificación,
-        # indicar por qué no se presenta una respuesta como verificada.
+        diagnostico_interno = result.get("texto", "")
+        logger.warning(
+            "Error CTR-001 en /agentes/consulta [trace_id=%s cid=%s codigo_error=%s]: %s",
+            result.get("trace_id", ""),
+            cid,
+            result["codigo_error"],
+            diagnostico_interno,
+        )
+        # No exponer detalles internos del modelo o del transporte. Para errores verificables
+        # del flujo CTR-001, devolver mensajes claros y diferenciados.
         if result["codigo_error"] == "error_verificacion":
             result["texto"] = (
                 "No puedo mostrar una respuesta como verificada porque las evidencias "
                 "no superaron las comprobaciones de integridad y respaldo."
+            )
+        elif result["codigo_error"] == "entrada_invalida":
+            result["texto"] = (
+                "No se ha podido validar la consulta con los parámetros técnicos "
+                "indicados. Reformula la pregunta indicando el código, versión o subsistema."
+            )
+        elif result["codigo_error"] == "tiempo_agotado":
+            result["texto"] = (
+                "La consulta ha superado el tiempo máximo de respuesta. Inténtalo de nuevo."
             )
         else:
             result["texto"] = GENERIC_ERROR

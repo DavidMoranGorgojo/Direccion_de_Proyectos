@@ -95,7 +95,7 @@ _CODE_TOKEN = re.compile(
     r"(?<![A-Za-z0-9])("
     r"HTM240-[A-Z]{3}-\d{3}"
     r"|HTM-?\d{3,4}(?:-[A-Z])?"
-    r"|(?:CMP|CIR|TES|PRC|BOL|DIA|ADV|SEG|OPE|ESQ|DIC|HIS|CAT|MNT|MAN)"
+    r"|(?:CMP|CIR|TES|PRC|BOL|DIA|ADV|SEG|OPE|ESQ|DIC|HIS|CAT|MNT|MAN|DTC)"
     r"-?\d{2,4}(?:-[A-Z])?"
     r")(?![A-Za-z0-9])",
     re.IGNORECASE,
@@ -282,6 +282,12 @@ def _matches_codes(chunk, codes):
     return any(code_key(code) in chunk_keys for code in codes)
 
 
+def _is_excluded_obsolete(chunk, include_obsolete, version):
+    if include_obsolete is False and chunk.get("obsoleto") is True:
+        return not (version is not None and version in (chunk.get("vigente_para") or []))
+    return False
+
+
 def filter_chunks(chunks, filters=None):
     filters = filters or {}
 
@@ -314,7 +320,7 @@ def filter_chunks(chunks, filters=None):
         if not _matches_codes(chunk, codes):
             continue
 
-        if include_obsolete is False and chunk.get("obsoleto") is True:
+        if _is_excluded_obsolete(chunk, include_obsolete, version):
             continue
 
         filtered_chunks.append(chunk)
@@ -327,6 +333,7 @@ def apply_local_filters(results, filters=None):
     if not filters or not isinstance(filters, dict):
         return results
 
+    version = normalize_version(filters.get("version"))
     codes = normalize_codes(filters.get("codigos"))
     include_obsolete = filters.get("incluir_obsoletos", True)
 
@@ -335,7 +342,7 @@ def apply_local_filters(results, filters=None):
 
     filtered = []
     for chunk in results:
-        if include_obsolete is False and chunk.get("obsoleto") is True:
+        if _is_excluded_obsolete(chunk, include_obsolete, version):
             continue
         if codes is not None and not _matches_codes(chunk, codes):
             continue
