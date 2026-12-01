@@ -81,20 +81,23 @@ def adapt_explicit_filters(filtros: Any) -> tuple[dict[str, Any], dict[str, Any]
     # 3. Tipo de documento
     if "tipo_documento" in filtros and filtros["tipo_documento"] is not None:
         raw_td = filtros["tipo_documento"]
-        norm_tds = normalize_document_types(raw_td)
-        if norm_tds:
-            adapted = []
-            for td in norm_tds:
-                translated = AGENT1_TIPO_DOCUMENTO.get(td, td)
-                if translated in VALID_DOCUMENT_TYPES:
-                    if translated not in adapted:
-                        adapted.append(translated)
-                else:
-                    descartados.setdefault("tipo_documento", []).append(td)
-            if adapted:
-                validos["tipo_documento"] = adapted if len(adapted) > 1 else adapted[0]
+        if isinstance(raw_td, (list, tuple)) and len(raw_td) == 0:
+            pass  # Lista vacía equivale a sin restricción documental.
         else:
-            descartados["tipo_documento"] = raw_td
+            norm_tds = normalize_document_types(raw_td)
+            if norm_tds:
+                adapted = []
+                for td in norm_tds:
+                    translated = AGENT1_TIPO_DOCUMENTO.get(td, td)
+                    if translated in VALID_DOCUMENT_TYPES:
+                        if translated not in adapted:
+                            adapted.append(translated)
+                    else:
+                        descartados.setdefault("tipo_documento", []).append(td)
+                if adapted:
+                    validos["tipo_documento"] = adapted if len(adapted) > 1 else adapted[0]
+            else:
+                descartados["tipo_documento"] = raw_td
 
     # 4. Codigos
     if "codigos" in filtros and filtros["codigos"] is not None:

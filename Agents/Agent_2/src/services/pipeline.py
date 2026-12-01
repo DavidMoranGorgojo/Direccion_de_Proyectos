@@ -25,7 +25,13 @@ from ..clients.backend import BackendAPIClient, split_ctr002_requests
 from ..clients.bge_m3 import get_bge_m3_client
 from ..core import config
 from ..core.errors import BackendRequestError
-from ..models.ctr_004 import public_response
+from ..models.ctr_004 import (
+    INCLUIR_OBSOLETOS_DEFAULT,
+    extract_query_text,
+    public_response,
+    validate_ctr004_filters,
+    validate_ctr004_options,
+)
 from ..services.candidate_adapter import to_fusion_candidates
 from ..services.evidence_builder import build_evidence_response
 from ..services.filter_inference import infer_filters, merge_filters
@@ -139,13 +145,9 @@ class Agent2Pipeline:
 
         # 2. Extracción y validación estricta de texto (F06, F07)
         # Campo contractual CTR-004 §3: 'texto_preprocesado', con fallback a alias existentes
-        raw_texto = None
-        for campo in ("texto_preprocesado", "texto_busqueda", "query_busqueda"):
-            if campo in query_json:
-                raw_texto = query_json[campo]
-                break
+        has_text_field, raw_texto = extract_query_text(query_json)
 
-        if raw_texto is None:
+        if not has_text_field or raw_texto is None:
             return {
                 "estado": "error",
                 "evidencias": [],
@@ -194,36 +196,32 @@ class Agent2Pipeline:
                 }
             opciones = query_json["opciones"]
 
-        # Validación de top_k (F07)
-        top_k = self.default_top_k
-        if "top_k" in opciones:
-            raw_top_k = opciones["top_k"]
-            if type(raw_top_k) is not int or raw_top_k < 1:
-                return {
-                    "estado": "error",
-                    "evidencias": [],
-                    "codigo_error": "entrada_invalida",
-                    "mensaje_error": "El campo 'top_k' debe ser un entero mayor o igual a 1.",
-                }
-            # top_k es el número final solicitado por A1; no debe reducir el
-            # pool de recuperación configurado para RRF/reranking.
-            top_k = max(self.default_top_k, raw_top_k)
-
-        # Validación estricta de incluir_obsoletos (F07: no aceptar bool("false") ingenua)
-        incluir_obsoletos_opt = None
-        if "incluir_obsoletos" in opciones:
-            raw_obsoletos = opciones["incluir_obsoletos"]
-            if type(raw_obsoletos) is not bool:
-                return {
-                    "estado": "error",
-                    "evidencias": [],
-                    "codigo_error": "entrada_invalida",
-                    "mensaje_error": "El campo 'incluir_obsoletos' debe ser un booleano estricto.",
-                }
-            incluir_obsoletos_opt = raw_obsoletos
-
-        # 3, 4, 5. Inferencia y combinación de filtros
         try:
+            validated_options = validate_ctr004_options(
+                opciones,
+                default_top_k=self.default_top_k,
+                default_incluir_obsoletos=INCLUIR_OBSOLETOS_DEFAULT,
+            )
+        except (TypeError, ValueError) as err:
+            return {
+                "estado": "error",
+                "evidencias": [],
+                "codigo_error": "entrada_invalida",
+                "mensaje_error": str(err),
+            }
+
+        # top_k es el número final solicitado por A1; no debe reducir el
+        # pool de recuperación configurado para RRF/reranking.
+        top_k = max(self.default_top_k, validated_options["top_k"])
+        incluir_obsoletos_opt = (
+            validated_options["incluir_obsoletos"]
+            if "incluir_obsoletos" in opciones
+            else None
+        )
+
+        # 3, 4, 5. Validación compartida CTR-004, inferencia y combinación de filtros
+        try:
+            validate_ctr004_filters(filtros_explicit, allow_str_codigos=True)
             with self._stage(metricas, "tiempo_catalogos_ms"):
                 inferred = infer_filters(texto_busqueda, backend_client=self.backend_client)
             merged_filters = merge_filters(filtros_explicit, inferred)

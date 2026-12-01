@@ -160,26 +160,39 @@ class TestValidacionEsquemaQueryJSON(unittest.TestCase):
         query_valida = {
             "trace_id": "t-9f3a21",
             "conversacion_id": "c-0001",
-            "texto_busqueda": "par apriete tornillos culata Golf 1.6 TDI",
-            "pregunta_original": "cual es el par de apriete de culata golf 1.6",
+            "texto_busqueda": "par apriete tornillos culata motor V1.1",
+            "pregunta_original": "cual es el par de apriete de culata del motor V1.1",
             "intencion": "especificacion",
             "filtros": {
                 "version": "V1.1",
-                "componente": "culata",
+                "componente": "motor",
                 "tipo_documento": "ficha_tecnica",
                 "codigos": ["HTM-0142"]
             },
             "opciones": {
                 "top_k": 3,
-                "incluir_obsoletos": True
+                "incluir_obsoletos": False
             }
         }
         es_valido, error, data = validar_esquema_query_json(query_valida)
         self.assertTrue(es_valido, f"Error inesperado: {error}")
         self.assertIsNone(error)
         self.assertEqual(data["trace_id"], "t-9f3a21")
+        self.assertEqual(data["filtros"]["componente"], "motor")
+        self.assertEqual(data["filtros"]["tipo_documento"], "catalogo")
         self.assertEqual(data["filtros"]["codigos"], ["HTM-0142"])
         self.assertEqual(data["opciones"]["top_k"], 3)
+        self.assertFalse(data["opciones"]["incluir_obsoletos"])
+
+        for comp_no_canonico in ("termostato", "culata", "encendido / inyección"):
+            with self.subTest(componente=comp_no_canonico):
+                ok_bad, err_bad, _ = validar_esquema_query_json({
+                    "texto_busqueda": "consulta prueba",
+                    "intencion": "especificacion",
+                    "filtros": {"componente": comp_no_canonico},
+                })
+                self.assertFalse(ok_bad)
+                self.assertIn("componente", err_bad)
 
     def test_query_json_invalido_texto_busqueda_vacio(self):
         """Texto de búsqueda vacío debe fallar validación."""
@@ -209,14 +222,15 @@ class TestValidacionEsquemaQueryJSON(unittest.TestCase):
     def test_query_json_compatibilidad_query_busqueda(self):
         """Soporta retrocompatibilidad si viene query_busqueda en vez de texto_busqueda."""
         query_legacy = {
-            "query_busqueda": "Golf 7 fallo P0301",
+            "query_busqueda": "ThermoDrive HTM-240 fallo HTM-0142",
             "intencion": "diagnostico",
-            "filtros": {"componente": "encendido"}
+            "filtros": {"componente": "electronica_potencia"}
         }
         es_valido, error, data = validar_esquema_query_json(query_legacy)
-        self.assertTrue(es_valido)
+        self.assertTrue(es_valido, f"Error inesperado: {error}")
         self.assertIsNone(error)
-        self.assertEqual(data["texto_busqueda"], "Golf 7 fallo P0301")
+        self.assertEqual(data["texto_busqueda"], "ThermoDrive HTM-240 fallo HTM-0142")
+        self.assertEqual(data["filtros"]["componente"], "electronica_potencia")
 
 
 class TestVerificadorCitas(unittest.TestCase):

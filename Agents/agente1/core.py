@@ -71,18 +71,146 @@ except ImportError:
     except ImportError:
         ClienteClusterLegio = None
 
+# Contrato CTR-004 compartido con Agente 2 (única fuente de verdad cuando Agent_2 está disponible).
+try:
+    from ..Agent_2.src.models.ctr_004 import (
+        AGENT1_TIPO_DOCUMENTO,
+        INCLUIR_OBSOLETOS_DEFAULT,
+        INTENCIONES_VALIDAS as _CTR004_INTENCIONES_VALIDAS,
+        MODELO_SISTEMA_RE,
+        TOP_K_DEFAULT,
+        TOP_K_MAX,
+        TOP_K_MIN,
+        VALID_COMPONENTS,
+        VALID_DOCUMENT_TYPES,
+        extract_query_text,
+        validate_ctr004_filters,
+        validate_ctr004_options,
+    )
+    from ..Agent_2.src.services.filters import (
+        COMPONENT_ALIASES,
+        DOCUMENT_TYPE_ALIASES,
+        normalize_component,
+        normalize_key,
+        normalize_version,
+    )
+    _HAS_SHARED_CTR004 = True
+except ImportError:
+    try:
+        from Agents.Agent_2.src.models.ctr_004 import (
+            AGENT1_TIPO_DOCUMENTO,
+            INCLUIR_OBSOLETOS_DEFAULT,
+            INTENCIONES_VALIDAS as _CTR004_INTENCIONES_VALIDAS,
+            MODELO_SISTEMA_RE,
+            TOP_K_DEFAULT,
+            TOP_K_MAX,
+            TOP_K_MIN,
+            VALID_COMPONENTS,
+            VALID_DOCUMENT_TYPES,
+            extract_query_text,
+            validate_ctr004_filters,
+            validate_ctr004_options,
+        )
+        from Agents.Agent_2.src.services.filters import (
+            COMPONENT_ALIASES,
+            DOCUMENT_TYPE_ALIASES,
+            normalize_component,
+            normalize_key,
+            normalize_version,
+        )
+        _HAS_SHARED_CTR004 = True
+    except ImportError:
+        _HAS_SHARED_CTR004 = False
+        VALID_COMPONENTS = {
+            "motor", "bateria", "electronica_potencia", "refrigeracion",
+            "calefaccion", "control_tcu", "sistema", "general", "seguridad",
+        }
+        VALID_DOCUMENT_TYPES = {
+            "codigo_averia", "mantenimiento", "catalogo", "boletin",
+            "manual", "procedimiento", "diagnostico", "advertencia",
+            "seguridad", "operacion", "casos_servicio", "esquemas", "diccionario",
+        }
+        AGENT1_TIPO_DOCUMENTO = {
+            "manual": "manual",
+            "procedimiento": "procedimiento",
+            "ficha_tecnica": "catalogo",
+        }
+        COMPONENT_ALIASES = {k: k for k in VALID_COMPONENTS}
+        DOCUMENT_TYPE_ALIASES = {k: k for k in VALID_DOCUMENT_TYPES}
+        TOP_K_MIN = 1
+        TOP_K_MAX = 200
+        TOP_K_DEFAULT = 3
+        INCLUIR_OBSOLETOS_DEFAULT = False
+        _CTR004_INTENCIONES_VALIDAS = frozenset({
+            "diagnostico", "procedimiento", "especificacion",
+            "normativa", "mantenimiento", "otro",
+        })
+        MODELO_SISTEMA_RE = re.compile(r"\b(?:ThermoDrive\s+)?HTM-?240\b", re.IGNORECASE)
+
+        def normalize_key(value: str) -> str:
+            decomposed = unicodedata.normalize("NFD", value.casefold())
+            without_accents = "".join(c for c in decomposed if unicodedata.category(c) != "Mn")
+            return re.sub(r"[\s\-]+", "_", without_accents.strip()).strip("_")
+
+        def normalize_version(value):
+            if value is None:
+                return None
+            if not isinstance(value, str):
+                raise TypeError("version debe ser texto o None.")
+            value = value.strip()
+            if not value:
+                return None
+            m = re.fullmatch(r"[Vv]?(\d+)\.(\d+)", value)
+            return f"V{int(m.group(1))}.{int(m.group(2))}" if m else value
+
+        def normalize_component(value):
+            if value is None:
+                return None
+            if not isinstance(value, str):
+                raise TypeError("componente debe ser texto o None.")
+            value = value.strip()
+            if not value:
+                return None
+            key = normalize_key(value)
+            return COMPONENT_ALIASES.get(key, key)
+
+        def extract_query_text(query_json):
+            for campo in ("texto_preprocesado", "texto_busqueda", "query_busqueda"):
+                if campo in query_json:
+                    return True, query_json[campo]
+            return False, None
+
+        def validate_ctr004_filters(filtros, *, allow_str_codigos=False):
+            if not isinstance(filtros, dict):
+                raise TypeError("filtros debe ser un diccionario")
+            codigos = filtros.get("codigos", [])
+            if codigos is None:
+                codigos = []
+            if not isinstance(codigos, list) or any(not isinstance(c, str) or not c.strip() for c in codigos):
+                raise ValueError("codigos debe ser una lista de cadenas no vacías")
+            return {
+                "version": normalize_version(filtros.get("version")),
+                "componente": normalize_component(filtros.get("componente")),
+                "tipo_documento": filtros.get("tipo_documento"),
+                "codigos": list(dict.fromkeys(c.strip() for c in codigos)),
+            }
+
+        def validate_ctr004_options(opciones, *, default_top_k=TOP_K_DEFAULT, default_incluir_obsoletos=INCLUIR_OBSOLETOS_DEFAULT):
+            if not isinstance(opciones, dict):
+                raise TypeError("opciones debe ser un diccionario")
+            top_k = opciones.get("top_k", default_top_k)
+            obs = opciones.get("incluir_obsoletos", default_incluir_obsoletos)
+            if type(top_k) is not int or top_k < TOP_K_MIN or top_k > TOP_K_MAX:
+                raise ValueError("top_k fuera de rango")
+            if type(obs) is not bool:
+                raise ValueError("incluir_obsoletos debe ser booleano")
+            return {"top_k": top_k, "incluir_obsoletos": obs}
+
 # ============================================================================
 # 1. ESQUEMA FORMAL DEL QUERY JSON (CTR-004)
 # ============================================================================
-INTENCIONES_VALIDAS = {
-    "diagnostico", "procedimiento", "especificacion", "normativa", "mantenimiento", "otro"
-}
-TIPOS_DOC_VALIDOS = {
-    "manual", "ficha_tecnica", "procedimiento", "normativa", "otro",
-    "boletin", "catalogo", "codigo_averia", "mantenimiento", "diagnostico",
-    "advertencia", "seguridad", "operacion", "casos_servicio", "esquemas",
-    "diccionario", None
-}
+INTENCIONES_VALIDAS = set(_CTR004_INTENCIONES_VALIDAS)
+TIPOS_DOC_VALIDOS = set(VALID_DOCUMENT_TYPES) | {None}
 
 MAPA_SINONIMOS_INTENCION = {
     "fallo": "diagnostico", "averia": "diagnostico", "analizar_fallo": "diagnostico",
@@ -92,6 +220,7 @@ MAPA_SINONIMOS_INTENCION = {
     "reparacion": "procedimiento", "paso_a_paso": "procedimiento", "proceso": "procedimiento",
     "par": "especificacion", "par_apriete": "especificacion", "tolerancia": "especificacion",
     "presion": "especificacion", "capacidad": "especificacion", "medidas": "especificacion",
+    "temperatura": "especificacion",
     "revision": "mantenimiento", "intervalo": "mantenimiento", "servicio": "mantenimiento",
     "norma": "normativa", "seguridad": "normativa"
 }
@@ -110,56 +239,67 @@ def normalizar_intencion(v: Any) -> str:
             return target
     raise ValueError(f"Intención '{v}' inválida. Debe ser una de {INTENCIONES_VALIDAS}.")
 
-def normalizar_tipo_documento(v: Any) -> Optional[str]:
-    """Mapea tipos de documento variantes al conjunto compatible con Agente 2 (CTR-004)."""
-    if not v:
+
+def normalizar_tipo_documento(v: Any) -> Optional[Any]:
+    """Mapea tipos de documento variantes al conjunto canónico compatible con Agente 2 (CTR-004)."""
+    if v is None:
         return None
-    v_clean = str(v).strip().lower()
-    if v_clean in {"otro", "none", "null", "general", "cualquiera", "todos"}:
-        return None
-    if v_clean in TIPOS_DOC_VALIDOS:
-        return v_clean
-    if "boletin" in v_clean or "boletín" in v_clean:
-        return "boletin"
-    if "diccionario" in v_clean or "glosario" in v_clean:
-        return "diccionario"
-    if "catalogo" in v_clean or "catálogo" in v_clean or "ficha" in v_clean or "dato" in v_clean:
-        return "ficha_tecnica"
-    if "historial" in v_clean or "caso" in v_clean:
-        return "casos_servicio"
-    if "dtc" in v_clean or "averia" in v_clean or "avería" in v_clean:
-        return "codigo_averia"
-    if "manten" in v_clean or "preventivo" in v_clean:
-        return "mantenimiento"
-    if "esquema" in v_clean or "arquitectura" in v_clean:
-        return "esquemas"
-    if "advertencia" in v_clean or "testigo" in v_clean:
-        return "advertencia"
-    if "manual" in v_clean or "guia" in v_clean or "guía" in v_clean:
-        return "manual"
-    if "paso" in v_clean or "proced" in v_clean:
-        return "procedimiento"
-    if "norma" in v_clean or "ley" in v_clean or "seguridad" in v_clean or "epi" in v_clean:
-        return "seguridad"
-    return None
+    if isinstance(v, (list, tuple)):
+        if len(v) == 0:
+            return None
+        normalizados = []
+        for item in v:
+            canon = normalizar_tipo_documento(item)
+            if isinstance(canon, str) and canon not in normalizados:
+                normalizados.append(canon)
+        if not normalizados:
+            return None
+        return normalizados[0] if len(normalizados) == 1 else normalizados
+    if not isinstance(v, str):
+        raise ValueError("tipo_documento debe ser cadena, lista o null")
+    if not v.strip():
+        raise ValueError("tipo_documento no puede estar vacío")
+
+    key = normalize_key(v)
+    translated = DOCUMENT_TYPE_ALIASES.get(key, key)
+    translated = AGENT1_TIPO_DOCUMENTO.get(translated, translated)
+    if translated in VALID_DOCUMENT_TYPES:
+        return translated
+    raise ValueError(f"Tipo de documento '{v}' no admitido en CTR-004.")
 
 try:
+    from typing import Union
     from pydantic import BaseModel, Field, field_validator
 
     class FiltrosQuerySchema(BaseModel):
         version: Optional[str] = Field(default=None)
         componente: Optional[str] = Field(default=None)
-        tipo_documento: Optional[str] = Field(default=None)
+        tipo_documento: Optional[Union[str, List[str]]] = Field(default=None)
         codigos: List[str] = Field(default_factory=list)
+
+        @field_validator("version", mode="before")
+        @classmethod
+        def validar_version(cls, v):
+            return validate_ctr004_filters({"version": v})["version"]
+
+        @field_validator("componente", mode="before")
+        @classmethod
+        def validar_componente(cls, v):
+            return validate_ctr004_filters({"componente": v})["componente"]
 
         @field_validator("tipo_documento", mode="before")
         @classmethod
         def validar_tipo_doc(cls, v):
-            return normalizar_tipo_documento(v)
+            return validate_ctr004_filters({"tipo_documento": v})["tipo_documento"]
+
+        @field_validator("codigos", mode="before")
+        @classmethod
+        def validar_codigos(cls, v):
+            return validate_ctr004_filters({"codigos": v}, allow_str_codigos=False)["codigos"]
 
     class OpcionesQuerySchema(BaseModel):
-        top_k: int = Field(default=3)
-        incluir_obsoletos: bool = Field(default=True)
+        top_k: int = Field(default=TOP_K_DEFAULT, ge=TOP_K_MIN, le=TOP_K_MAX)
+        incluir_obsoletos: bool = Field(default=INCLUIR_OBSOLETOS_DEFAULT)
 
     class QueryJSONSchema(BaseModel):
         trace_id: str = Field(default_factory=lambda: f"t-{uuid.uuid4().hex[:6]}")
@@ -190,16 +330,16 @@ except ImportError:
 
 def validar_esquema_query_json(datos: Any) -> tuple[bool, Optional[str], Optional[Dict[str, Any]]]:
     """
-    Valida exhaustivamente la estructura y campos del Query JSON según CTR-004.
-    Funciona con Pydantic si está instalado o con validador de respaldo equivalente.
+    Valida exhaustivamente la estructura y campos del Query JSON según CTR-004
+    reutilizando el validador compartido con Agente 2.
     """
     if not isinstance(datos, dict):
         return False, "La respuesta no es un diccionario JSON.", None
 
     # Una única normalización antes del validador opcional: mismo contrato sin SDK.
     try:
-        texto = datos.get("texto_busqueda", datos.get("query_busqueda"))
-        if not isinstance(texto, str) or not texto.strip():
+        tiene_texto, texto = extract_query_text(datos)
+        if not tiene_texto or not isinstance(texto, str) or not texto.strip():
             raise ValueError("texto_busqueda debe ser una cadena no vacía")
         pregunta = datos.get("pregunta_original", texto)
         trace = datos.get("trace_id", f"t-{uuid.uuid4().hex[:6]}")
@@ -210,29 +350,24 @@ def validar_esquema_query_json(datos: Any) -> tuple[bool, Optional[str], Optiona
                 raise ValueError(f"{nombre} debe ser una cadena no vacía")
         filtros = datos.get("filtros", {})
         opciones = datos.get("opciones", {})
-        if not isinstance(filtros, dict) or not isinstance(opciones, dict):
-            raise ValueError("filtros y opciones deben ser objetos")
-        for nombre in ("version", "componente", "tipo_documento"):
-            if filtros.get(nombre) is not None and not isinstance(filtros[nombre], str):
-                raise ValueError(f"{nombre} debe ser cadena o null")
-        codigos = filtros.get("codigos", [])
-        if not isinstance(codigos, list) or any(not isinstance(c, str) or not c.strip() for c in codigos):
-            raise ValueError("codigos debe ser una lista de cadenas no vacías")
-        top_k = opciones.get("top_k", 3)
-        obsoletos = opciones.get("incluir_obsoletos", True)
-        if type(top_k) is not int or top_k < 1:
-            raise ValueError("top_k debe ser entero positivo")
-        if type(obsoletos) is not bool:
-            raise ValueError("incluir_obsoletos debe ser booleano")
+        filtros_limpios = validate_ctr004_filters(filtros, allow_str_codigos=False)
+        filtros_schema = {
+            "version": filtros_limpios.get("version"),
+            "componente": filtros_limpios.get("componente"),
+            "tipo_documento": filtros_limpios.get("tipo_documento"),
+            "codigos": filtros_limpios.get("codigos", []),
+        }
+        opciones_limpias = validate_ctr004_options(
+            opciones,
+            default_top_k=TOP_K_DEFAULT,
+            default_incluir_obsoletos=INCLUIR_OBSOLETOS_DEFAULT,
+        )
         limpio = {
             "trace_id": trace, "conversacion_id": conv,
             "texto_busqueda": texto.strip(), "pregunta_original": pregunta.strip(),
             "intencion": normalizar_intencion(datos.get("intencion")),
-            "filtros": {"version": filtros.get("version"),
-                        "componente": filtros.get("componente"),
-                        "tipo_documento": normalizar_tipo_documento(filtros.get("tipo_documento")),
-                        "codigos": list(dict.fromkeys(codigos))},
-            "opciones": {"top_k": top_k, "incluir_obsoletos": obsoletos}
+            "filtros": filtros_schema,
+            "opciones": opciones_limpias,
         }
         if HAS_PYDANTIC:
             limpio = QueryJSONSchema(**limpio).model_dump()
@@ -281,7 +416,43 @@ class PreprocesadorAutomocion:
     # Evita corromper 'refrigerante', 'referencia', 'refuerzo', etc.
     RE_REF = re.compile(r'\bREF[-\s]?(?=[A-Za-z0-9]*\d)([A-Za-z0-9]+)\b', re.IGNORECASE)
 
-    # Códigos HTM
+    # Identificación de modelo del sistema (ThermoDrive HTM-240 nunca es versión ni código DTC/CMP)
+    RE_MODELO_SISTEMA = re.compile(
+        r'\b(?:ThermoDrive\s+)?HTM[-\s]?240(?!(?:[-\s]?(?:DTC|MNT|CAT|BOL|MAN|OPE|PRC|DIA|ADV|SEG|HIS|ESQ|DIC)|\d))\b',
+        re.IGNORECASE,
+    )
+
+    # Códigos documentales completos (ej. HTM240-CAT-001, HTM240-PRC-003@1.0)
+    RE_DOC_COMPLETO = re.compile(
+        r'\bHTM[-\s]?240[-\s]?(DTC|MNT|CAT|BOL|MAN|OPE|PRC|DIA|ADV|SEG|HIS|ESQ|DIC)[-\s]?(\d{3})(?:@([vV]?\d+(?:\.\d+)*))?\b',
+        re.IGNORECASE,
+    )
+
+    # Componentes, circuitos y testigos del corpus (ej. CMP-08, CMP-17-B, CIR-01, TES-01)
+    RE_ENTIDAD_CORPUS = re.compile(
+        r'(?<![A-Za-z0-9])(CMP|CIR|TES)[-\s]?(\d{2})(?:-([A-Z]))?(?![A-Za-z0-9])',
+        re.IGNORECASE,
+    )
+
+    # Códigos documentales cortos con guion o espacio en prefijos inequívocos
+    RE_DOC_CORTO_GUION = re.compile(
+        r'(?<![A-Za-z0-9])(?<!HTM240-)(DTC|MNT|CAT|BOL|MAN|OPE|PRC|DIA|ADV|SEG|HIS|ESQ|DIC)-(\d{3})(?:@([vV]?\d+(?:\.\d+)*))?(?![A-Za-z0-9])',
+        re.IGNORECASE,
+    )
+    RE_DOC_CORTO_ESPACIO = re.compile(
+        r'(?<![A-Za-z0-9])(PRC|BOL|DTC|MNT|CAT)\s+(\d{3})(?![A-Za-z0-9])',
+        re.IGNORECASE,
+    )
+
+    # Versiones de documento (ej. PRC-003@1.0, PRC-003 v1.0, edición 1.0)
+    RE_VERSION_DOCUMENTO = re.compile(
+        r'(?:(?<![A-Za-z0-9])(?:HTM240-)?(?:DTC|MNT|CAT|BOL|MAN|OPE|PRC|DIA|ADV|SEG|HIS|ESQ|DIC)-\d{3}'
+        r'(?:\s*@|\s+[vV]|\s+versi[oó]n\s+)[vV]?(\d+(?:\.\d+)*)\b'
+        r'|\b(?:edici[oó]n|versi[oó]n\s+del\s+documento|versi[oó]n\s+documental)\s*[vV]?(\d+(?:\.\d+)*)\b)',
+        re.IGNORECASE,
+    )
+
+    # Códigos HTM de 4 dígitos (ej. HTM-0103, HTM-0142; excluye HTM-240 de 3 dígitos)
     RE_HTM = re.compile(r'\bHTM[-\s]?(\d{4})\b', re.IGNORECASE)
 
     # BLOQUEANTE 2: Códigos DTC estándar (P, C, B, U seguidos de 4 dígitos exactos sin espacio)
@@ -292,16 +463,23 @@ class PreprocesadorAutomocion:
     # No modifica 'Golf V 1.9 TDI' ni motores 'V6'/'V8'
     RE_VERSION = re.compile(r'\b(?:versión|version|ver\.)\s*([vV]?\d+(?:\.\d+)*)\b', re.IGNORECASE)
 
-    # Patrón para extracción determinista de códigos
+    # Patrón para extracción determinista de todos los códigos e identificadores del corpus
     PATRON_EXTRACCION_CODIGOS = re.compile(
-        r'\b(?:HTM-\d{4}|REF-[A-Za-z0-9]*\d[A-Za-z0-9]*|[PCBU]\d{4})\b'
+        r'(?<![A-Za-z0-9])(?:'
+        r'HTM240-(?:DTC|MNT|CAT|BOL|MAN|OPE|PRC|DIA|ADV|SEG|HIS|ESQ|DIC)-\d{3}'
+        r'|HTM-\d{4}'
+        r'|(?:CMP|CIR|TES)-\d{2}(?:-[A-Z])?'
+        r'|(?<!HTM240-)(?:DTC|MNT|CAT|BOL|MAN|OPE|PRC|DIA|ADV|SEG|HIS|ESQ|DIC)-\d{3}'
+        r'|REF-[A-Za-z0-9]*\d[A-Za-z0-9]*'
+        r'|[PCBU]\d{4}'
+        r')(?![A-Za-z0-9])'
     )
     PATRON_EXTRACCION_VERSIONES = re.compile(r'\bV\d+(?:\.\d+)*\b', re.IGNORECASE)
 
     @classmethod
     def procesar(cls, texto_usuario: str) -> Dict[str, Any]:
         """
-        Ejecuta el pipeline de preprocesamiento sobre el texto.
+        Ejecuta el pipeline de preprocesamiento sobre el texto y separa entidades técnicas.
         """
         if not isinstance(texto_usuario, str):
             raise ValueError('La consulta debe ser texto')
@@ -315,18 +493,45 @@ class PreprocesadorAutomocion:
         # 2. Normalización de REF con lookahead de dígitos (BLOQUEANTE 1)
         texto = cls.RE_REF.sub(lambda m: f"REF-{m.group(1).upper()}", texto)
 
-        # 3. Normalización de HTM
+        # 3. Normalización de identificadores documentales y entidades del corpus real
+        texto = cls.RE_DOC_COMPLETO.sub(
+            lambda m: f"HTM240-{m.group(1).upper()}-{m.group(2)}"
+            + (f"@{m.group(3)}" if m.group(3) else ""),
+            texto,
+        )
+        texto = cls.RE_ENTIDAD_CORPUS.sub(
+            lambda m: f"{m.group(1).upper()}-{m.group(2)}"
+            + (f"-{m.group(3).upper()}" if m.group(3) else ""),
+            texto,
+        )
+        texto = cls.RE_DOC_CORTO_GUION.sub(
+            lambda m: f"{m.group(1).upper()}-{m.group(2)}"
+            + (f"@{m.group(3)}" if m.group(3) else ""),
+            texto,
+        )
+        texto = cls.RE_DOC_CORTO_ESPACIO.sub(
+            lambda m: f"{m.group(1).upper()}-{m.group(2)}",
+            texto,
+        )
+
+        # 4. Normalización de HTM (4 dígitos)
         texto = cls.RE_HTM.sub(r'HTM-\1', texto)
 
-        # 4. Normalización de DTCs pasando a mayúsculas sin tocar años (BLOQUEANTE 2)
+        # 5. Normalización de DTCs pasando a mayúsculas sin tocar años (BLOQUEANTE 2)
         texto = cls.RE_DTC.sub(lambda m: m.group(1).upper(), texto)
 
-        versiones_explicitas = ["V" + m.group(1).lstrip("vV") for m in cls.RE_VERSION.finditer(texto)]
+        # Identificar spans de versiones documentales antes y después de normalizar
+        doc_spans_pre = [m.span() for m in cls.RE_VERSION_DOCUMENTO.finditer(texto)]
+        versiones_explicitas = [
+            "V" + m.group(1).lstrip("vV")
+            for m in cls.RE_VERSION.finditer(texto)
+            if not any(s <= m.start() and m.end() <= e for s, e in doc_spans_pre)
+        ]
 
-        # 5. Normalización de versión solo con prefijo explícito (BLOQUEANTE 3)
+        # 6. Normalización de versión solo con prefijo explícito (BLOQUEANTE 3)
         texto = cls.RE_VERSION.sub(lambda m: 'V' + m.group(1).lstrip('vV'), texto)
 
-        # 6. Mapeo no destructivo de síntomas
+        # 7. Mapeo no destructivo de síntomas
         for coloquial, formal in cls.DICCIONARIO_SINTOMAS.items():
             if re.search(r'\b' + re.escape(coloquial) + r'\b', texto, re.IGNORECASE):
                 texto = re.sub(
@@ -338,18 +543,70 @@ class PreprocesadorAutomocion:
 
         texto = re.sub(r'\s+', ' ', texto).strip()
 
-        # 7. Extracción de códigos sin duplicados y con orden determinista
+        # 8. Extracción determinista de códigos, modelos y separación versión vehículo vs documento
         codigos_raw = cls.PATRON_EXTRACCION_CODIGOS.findall(texto)
-        codigos_detectados = list(dict.fromkeys(c.upper() for c in codigos_raw))
+        codigos_detectados = list(
+            dict.fromkeys(
+                c.upper()
+                for c in codigos_raw
+                if not re.fullmatch(r"HTM-?240", c, re.IGNORECASE)
+            )
+        )
 
-        versiones_raw = cls.PATRON_EXTRACCION_VERSIONES.findall(texto)
-        versiones_detectadas = list(dict.fromkeys(v.upper() for v in versiones_raw
-                                                  if v.upper() not in {"V6", "V8"} or v.upper() in versiones_explicitas))
+        modelos_sistema = list(
+            dict.fromkeys("HTM-240" for _ in cls.RE_MODELO_SISTEMA.finditer(texto))
+        )
+
+        doc_version_matches = list(cls.RE_VERSION_DOCUMENTO.finditer(texto))
+        doc_spans = [m.span() for m in doc_version_matches]
+        versiones_documento = list(
+            dict.fromkeys(
+                (m.group(1) or m.group(2)).lstrip("vV")
+                for m in doc_version_matches
+                if (m.group(1) or m.group(2))
+            )
+        )
+
+        versiones_detectadas = []
+        for match in cls.PATRON_EXTRACCION_VERSIONES.finditer(texto):
+            v_norm = match.group(0).upper()
+            if any(s <= match.start() and match.end() <= e for s, e in doc_spans):
+                continue
+            if v_norm in {"V6", "V8"} and v_norm not in versiones_explicitas:
+                continue
+            if v_norm not in versiones_detectadas:
+                versiones_detectadas.append(v_norm)
+
+        componentes_id = [c for c in codigos_detectados if c.startswith("CMP-")]
+        circuitos_id = [c for c in codigos_detectados if c.startswith("CIR-")]
+        procedimientos_id = [
+            c for c in codigos_detectados if re.match(r"^(?:HTM240-)?PRC-\d{3}$", c)
+        ]
+        testigos_id = [c for c in codigos_detectados if c.startswith("TES-")]
+        codigos_dtc = [
+            c for c in codigos_detectados
+            if re.match(r"^(?:HTM-\d{4}|[PCBU]\d{4})$", c)
+        ]
+        referencias_documentales = [
+            c for c in codigos_detectados
+            if re.match(r"^(?:HTM240-)?(?:DTC|MNT|CAT|BOL|MAN|OPE|PRC|DIA|ADV|SEG|HIS|ESQ|DIC)-\d{3}$", c)
+        ]
 
         return {
             "texto_procesado": texto if texto else texto_usuario.strip(),
             "codigos_detectados": codigos_detectados,
-            "versiones_detectadas": versiones_detectadas
+            "versiones_detectadas": versiones_detectadas,
+            "entidades": {
+                "modelos_sistema": modelos_sistema,
+                "versiones_vehiculo": versiones_detectadas,
+                "versiones_documento": versiones_documento,
+                "componentes_id": componentes_id,
+                "circuitos_id": circuitos_id,
+                "procedimientos_id": procedimientos_id,
+                "referencias_documentales": referencias_documentales,
+                "codigos_dtc": codigos_dtc,
+                "testigos_id": testigos_id,
+            },
         }
 
 
@@ -357,61 +614,267 @@ class PreprocesadorAutomocion:
 # 3. PROMPT DEL SISTEMA CON FEW-SHOTS (CTR-004)
 # ============================================================================
 SYSTEM_PROMPT_AGENTE1 = """
-Eres el Agente 1 (Orquestador) de un sistema RAG de automoción.
+Eres el Agente 1 (Orquestador) de un sistema RAG técnico para el sistema térmico automotriz ThermoDrive HTM-240.
 Tu objetivo es analizar la consulta del usuario y clasificarla:
 
-1. INVÁLIDA: Si la consulta no es de automoción (temas generales, saludos vacíos, finanzas).
+1. INVÁLIDA: Si la consulta no trata sobre el sistema térmico automotriz o es ajena a la documentación técnica (recetas, finanzas, ocio, saludos vacíos).
    -> Responde exactamente la palabra: INVALIDA
-2. INCOMPLETA: Si faltan datos clave (pregunta por un par de apriete, presión o avería sin especificar vehículo o pieza).
+2. INCOMPLETA: Si faltan datos clave (por ejemplo pregunta un síntoma genérico sin identificar componente, código o pregunta concreta).
    -> Responde con una pregunta breve de aclaración técnica en texto plano.
-3. VÁLIDA: Si contiene vehículo/componente y el detalle técnico buscado.
-   -> Responde ÚNICAMENTE con un JSON conforme al contrato CTR-004.
-   IMPORTANTE: El campo "intencion" DEBE ser una de estas palabras exactas:
-     - "procedimiento" (para montaje, desmontaje, cambio, reparación o pasos técnicos)
-     - "especificacion" (para pares de apriete, tolerancias, presiones, capacidades)
-     - "diagnostico" (para averías, síntomas de fallo o códigos DTC/HTM)
-     - "mantenimiento" (para intervalos de servicio, revisiones, aceite)
-     - "normativa" (para normativas o directivas técnicas)
-     - "otro" (cualquier otro aspecto)
+3. VÁLIDA: Si contiene el detalle técnico buscado sobre el vehículo/sistema o componente.
+   -> Responde ÚNICAMENTE con un JSON válido conforme al contrato CTR-004.
 
-EJEMPLO 1 (Especificación / Par de apriete):
-Usuario: "Par de apriete de los tornillos de culata del Golf 7 1.6 TDI V1.1"
+REGLAS ESTRICTAS DE FILTROS CTR-004:
+- "intencion": exactamente una de ["diagnostico", "procedimiento", "especificacion", "mantenimiento", "normativa", "otro"].
+- "texto_busqueda": términos técnicos esenciales de búsqueda en español (conserva palabras como "termostato", "apertura", "temperatura", códigos y referencias).
+- Modelo vs versión: "ThermoDrive HTM-240" / "HTM-240" es el NOMBRE DEL MODELO DEL SISTEMA. NUNCA pongas "HTM-240" en "filtros.version" ni en "filtros.codigos".
+- "filtros.version": SOLO la versión explícita del vehículo ("V1.0", "V1.1" o "V2.0") si el usuario la indica; en caso contrario null. Nunca pongas versiones de documento (ej. PRC-003@1.0).
+- "filtros.componente": SOLO un subsistema del conjunto cerrado ["motor", "bateria", "electronica_potencia", "refrigeracion", "calefaccion", "control_tcu", "sistema", "general", "seguridad"] cuando el usuario mencione explícitamente ese subsistema; en caso contrario null. NUNCA pongas nombres de piezas concretas ("termostato", "culata", "bomba", "radiador", "encendido / inyección"): déjalos en "texto_busqueda" y pon su código (CMP-xx, CIR-xx) en "filtros.codigos".
+- "filtros.tipo_documento": SOLO si el usuario pide explícitamente un tipo de documento de ["manual", "procedimiento", "boletin", "catalogo", "mantenimiento", "codigo_averia", "diagnostico", "advertencia", "seguridad", "operacion", "casos_servicio", "esquemas", "diccionario"]; en caso contrario null. NO supongas "ficha_tecnica" ni "manual" por defecto.
+- "filtros.codigos": lista con todos los identificadores técnicos exactos citados por el usuario (ej. ["CMP-08"], ["HTM-0142"], ["CIR-01"], ["PRC-003"], ["BOL-002"], ["TES-01"], ["HTM240-CAT-001"]), o [] si no aparece ninguno.
+- "opciones": {"top_k": 3, "incluir_obsoletos": false}. Mantén "incluir_obsoletos": false salvo que el usuario pida explícitamente documentación obsoleta, sustituida o ediciones anteriores.
+
+EJEMPLO 1 (Especificación con identificador de componente y modelo de sistema):
+Usuario: "¿Cuál es la temperatura nominal de apertura del termostato CMP-08 del ThermoDrive HTM-240?"
 Respuesta:
 {
-  "texto_busqueda": "par apriete tornillos culata Golf 7 1.6 TDI",
+  "texto_busqueda": "temperatura nominal apertura termostato CMP-08 ThermoDrive HTM-240",
   "intencion": "especificacion",
   "filtros": {
-    "version": "V1.1",
-    "componente": "culata",
-    "tipo_documento": "ficha_tecnica",
-    "codigos": []
+    "version": null,
+    "componente": null,
+    "tipo_documento": null,
+    "codigos": ["CMP-08"]
+  },
+  "opciones": {
+    "top_k": 3,
+    "incluir_obsoletos": false
   }
 }
 
-EJEMPLO 2 (Diagnóstico / Avería / Códigos de error):
-Usuario: "Tengo un Golf 7 con motor 1.6 TDI, da tirones y marca el fallo P0301 con HTM-0142"
+EJEMPLO 2 (Diagnóstico con código DTC, subsistema y versión explícita):
+Usuario: "Tengo el fallo HTM-0142 en el circuito de batería en la V1.1"
 Respuesta:
 {
-  "texto_busqueda": "Golf 7 1.6 TDI tirones fallo encendido P0301 HTM-0142",
+  "texto_busqueda": "fallo HTM-0142 circuito bateria V1.1",
   "intencion": "diagnostico",
   "filtros": {
-    "version": null,
-    "componente": "encendido / inyección",
-    "tipo_documento": "manual",
-    "codigos": ["P0301", "HTM-0142"]
+    "version": "V1.1",
+    "componente": "bateria",
+    "tipo_documento": null,
+    "codigos": ["HTM-0142"]
+  },
+  "opciones": {
+    "top_k": 3,
+    "incluir_obsoletos": false
   }
 }
 
-EJEMPLO 3 (Consulta incompleta):
-Usuario: "Cuál es el par de apriete de la culata?"
+EJEMPLO 3 (Documento solicitado explícitamente):
+Usuario: "Qué cambios introduce el boletín BOL-002 sobre la corriente de la bomba auxiliar"
 Respuesta:
-¿De qué vehículo y motorización necesitas el par de apriete de la culata?
+{
+  "texto_busqueda": "boletin BOL-002 corriente bomba auxiliar",
+  "intencion": "otro",
+  "filtros": {
+    "version": null,
+    "componente": null,
+    "tipo_documento": "boletin",
+    "codigos": ["BOL-002"]
+  },
+  "opciones": {
+    "top_k": 3,
+    "incluir_obsoletos": false
+  }
+}
+
+EJEMPLO 4 (Consulta incompleta):
+Usuario: "Cuál es el par de apriete?"
+Respuesta:
+¿De qué componente o sección del sistema ThermoDrive HTM-240 necesitas consultar el par de apriete?
 """
 
 
 # ============================================================================
 # 4. AGENTE 1: CLIENTE LLM Y ORQUESTACIÓN (A1-02, A1-03, A1-04)
 # ============================================================================
+_RE_SOLICITUD_OBSOLETOS = re.compile(
+    r"(?:\b(?:obsolet[oa]s?|sustituid[oa]s?|hist[oó]ric[oa]s?|descatalogad[oa]s?|reemplazad[oa]s?|"
+    r"versi[oó]n\s+anterior|edici[oó]n\s+anterior|versiones\s+anteriores|ediciones\s+anteriores|"
+    r"antigu[oa]s?)\b|(?:MNT-001|PRC-003)\s*(?:@|\s+[vV])\s*1\.0\b)",
+    re.IGNORECASE,
+)
+
+_DOCS_EXPLICITOS_RE = re.compile(
+    r"\b(?:manual(?:es)?(?:\s+de\s+(?:taller|servicio))?|gu[ií]a|procedimientos?|bolet[ií]n|boletines|"
+    r"cat[aá]logo(?:s)?(?:\s+de\s+piezas)?|ficha\s+t[eé]cnica|plan(?:es)?\s+de\s+mantenimiento|"
+    r"mantenimiento|c[oó]digos?\s+de\s+aver[ií]a|dtc|[aá]rbol(?:es)?\s+de\s+diagn[oó]stico|"
+    r"advertencias?|testigos?|documento\s+de\s+seguridad|seguridad|casos?\s+de\s+servicio|"
+    r"historial|esquemas?\s+el[eé]ctricos?|diccionario\s+t[eé]cnico|glosario)\b",
+    re.IGNORECASE,
+)
+
+
+def _usuario_menciona_componente(contexto_usuario: str, canonical: str) -> bool:
+    """Comprueba si el contexto del usuario nombra explícitamente un subsistema canónico."""
+    norm_ctx = normalize_key(contexto_usuario or "")
+    if not norm_ctx:
+        return False
+    aliases = [
+        alias for alias, target in COMPONENT_ALIASES.items()
+        if target == canonical
+    ]
+    if canonical in VALID_COMPONENTS and canonical not in aliases:
+        aliases.append(canonical)
+    mencionado = any(
+        re.search(rf"(?:^|_){re.escape(alias)}(?:_|$)", norm_ctx) is not None
+        for alias in aliases
+    )
+    if not mencionado:
+        return False
+    # Evitar falsos positivos cuando "motor" acompaña a otro subsistema/ventilador.
+    if canonical == "motor":
+        explicit_motor = any(
+            re.search(rf"(?:^|_){re.escape(a)}(?:_|$)", norm_ctx) is not None
+            for a in ("circuito_motor", "circuito_de_motor", "circuito_del_motor")
+        )
+        if not explicit_motor and (
+            re.search(r"(?:^|_)electroventilador(?:es)?(?:_|$)", norm_ctx)
+            or re.search(r"(?:^|_)bateria(?:s)?(?:_|$)", norm_ctx)
+        ):
+            return False
+    return True
+
+
+def _usuario_menciona_tipo_documento(contexto_usuario: str) -> bool:
+    """Comprueba si el usuario solicitó explícitamente un tipo de documento."""
+    return bool(_DOCS_EXPLICITOS_RE.search(contexto_usuario or ""))
+
+
+def _sanear_borrador_llm(
+    query_dict: Dict[str, Any],
+    datos_prep: Dict[str, Any],
+    contexto_usuario: str,
+) -> tuple[Dict[str, Any], list[str]]:
+    """Alinea determinísticamente el borrador JSON del LLM con el corpus real y CTR-004."""
+    saneamientos: list[str] = []
+    filtros = dict(query_dict["filtros"])
+    entidades = datos_prep.get("entidades", {})
+    codigos_detectados = list(datos_prep.get("codigos_detectados", []))
+    versiones_vehiculo = list(datos_prep.get("versiones_detectadas", []))
+    versiones_doc = {
+        v.lstrip("vV") for v in entidades.get("versiones_documento", []) if isinstance(v, str)
+    }
+
+    # 1. Texto de búsqueda: aceptar texto_preprocesado / texto_busqueda / query_busqueda
+    tiene_texto, raw_texto = extract_query_text(query_dict)
+    if tiene_texto and isinstance(raw_texto, str) and "texto_busqueda" not in query_dict:
+        query_dict["texto_busqueda"] = raw_texto
+
+    # 2. Códigos: eliminar falsos códigos de modelo (HTM-240) y fusionar con extracción determinista
+    codigos_clean: list[str] = []
+    for item in filtros.get("codigos") or []:
+        c_strip = item.strip()
+        if not c_strip:
+            codigos_clean.append(item)
+            continue
+        if re.fullmatch(r"(?:ThermoDrive\s+)?HTM[-\s]?240", c_strip, re.IGNORECASE):
+            saneamientos.append("eliminado_modelo_de_codigos")
+            continue
+        if c_strip not in codigos_clean:
+            codigos_clean.append(c_strip)
+
+    for code in codigos_detectados:
+        if code not in codigos_clean:
+            codigos_clean.append(code)
+    filtros["codigos"] = codigos_clean
+
+    # Preservar códigos técnicos en el texto de búsqueda para recuperación híbrida
+    if isinstance(query_dict.get("texto_busqueda"), str) and query_dict["texto_busqueda"].strip():
+        tb = query_dict["texto_busqueda"].strip()
+        faltantes = [
+            c for c in codigos_detectados
+            if c.casefold() not in tb.casefold()
+        ]
+        if faltantes:
+            query_dict["texto_busqueda"] = f"{tb} {' '.join(faltantes)}".strip()
+
+    # 3. Versión del vehículo vs modelo/documento/código
+    if len(versiones_vehiculo) == 1:
+        filtros["version"] = versiones_vehiculo[0]
+    elif len(versiones_vehiculo) == 0:
+        raw_v = filtros.get("version")
+        if isinstance(raw_v, str) and raw_v.strip():
+            v_strip = raw_v.strip()
+            v_upper = v_strip.upper()
+            v_norm_num = v_strip.lstrip("vV")
+            if (
+                MODELO_SISTEMA_RE.search(v_strip)
+                or v_norm_num in versiones_doc
+                or any(c.upper() == v_upper for c in codigos_clean)
+                or re.fullmatch(r"[vV]?\d+(?:\.\d+)*", v_strip)
+            ):
+                filtros["version"] = None
+                saneamientos.append(f"version_no_aplicable_eliminada:{v_strip}")
+
+    # 4. Componente: evitar piezas libres o subsistemas inventados; respetar vocabulario cerrado
+    raw_comp = filtros.get("componente")
+    if isinstance(raw_comp, str) and raw_comp.strip():
+        comp_strip = raw_comp.strip()
+        if re.fullmatch(r"(?:CMP|CIR)[-\s]?\d{2}(?:-[A-Z])?", comp_strip, re.IGNORECASE):
+            comp_code = re.sub(r"\s+", "-", comp_strip.upper())
+            if comp_code not in filtros["codigos"]:
+                filtros["codigos"].append(comp_code)
+            filtros["componente"] = None
+            saneamientos.append(f"componente_id_movido_a_codigos:{comp_code}")
+        else:
+            norm_comp = normalize_component(comp_strip)
+            if norm_comp not in VALID_COMPONENTS:
+                if (
+                    isinstance(query_dict.get("texto_busqueda"), str)
+                    and comp_strip.casefold() in contexto_usuario.casefold()
+                    and comp_strip.casefold() not in query_dict["texto_busqueda"].casefold()
+                ):
+                    query_dict["texto_busqueda"] = f"{query_dict['texto_busqueda'].strip()} {comp_strip}"
+                filtros["componente"] = None
+                saneamientos.append(f"componente_lenguaje_natural_eliminado:{comp_strip}")
+            elif not _usuario_menciona_componente(contexto_usuario, norm_comp):
+                filtros["componente"] = None
+                saneamientos.append(f"componente_no_solicitado_eliminado:{norm_comp}")
+            else:
+                filtros["componente"] = norm_comp
+
+    # 5. Tipo de documento: solo conservar si el usuario pidió tipo documental explícitamente
+    raw_td = filtros.get("tipo_documento")
+    if raw_td is not None:
+        if isinstance(raw_td, str) and raw_td.strip().lower() in {"otro", "none", "null", "general", "cualquiera", "todos"}:
+            filtros["tipo_documento"] = None
+            saneamientos.append("tipo_documento_generico_eliminado")
+        elif not _usuario_menciona_tipo_documento(contexto_usuario):
+            filtros["tipo_documento"] = None
+            saneamientos.append("tipo_documento_no_solicitado_eliminado")
+
+    query_dict["filtros"] = filtros
+
+    # 6. Opciones: incluir_obsoletos = False por defecto salvo petición explícita del usuario
+    solicita_obsoletos = bool(_RE_SOLICITUD_OBSOLETOS.search(contexto_usuario or ""))
+    if "opciones" not in query_dict:
+        query_dict["opciones"] = {
+            "top_k": TOP_K_DEFAULT,
+            "incluir_obsoletos": solicita_obsoletos,
+        }
+    elif isinstance(query_dict["opciones"], dict):
+        opts = dict(query_dict["opciones"])
+        if "incluir_obsoletos" not in opts:
+            opts["incluir_obsoletos"] = solicita_obsoletos
+        elif opts["incluir_obsoletos"] is True and not solicita_obsoletos:
+            opts["incluir_obsoletos"] = False
+            saneamientos.append("incluir_obsoletos_restaurado_a_false")
+        query_dict["opciones"] = opts
+
+    return query_dict, saneamientos
+
+
 class Agente1:
     def __init__(self, base_url: str = OLLAMA_URL, modelo: str = MODELO_LLM, max_turnos: int = 6, conversacion_id: str = "c-0001", timeout_s: Optional[float] = None, cliente_backend: Optional[Any] = None, modelo_redactor: Optional[str] = None, fallback_extractivo: bool = False, cliente_cluster: Optional[Any] = None):
         self.modelo = modelo
@@ -692,20 +1155,33 @@ class Agente1:
         Flujo de procesamiento:
           1. Preprocesamiento determinista (limpieza, normalización y extracción de códigos).
           2. Consulta al LLM.
-          3. Tratamiento de respuestas y validación estricta de JSON CTR-004.
+          3. Saneamiento determinista y validación estricta de JSON CTR-004.
         """
         if not isinstance(entrada_usuario, str) or not entrada_usuario.strip():
-            return {"estado": "error", "mensaje": "La consulta debe ser texto no vacío."}
+            return {
+                "estado": "error",
+                "codigo_error": "entrada_invalida",
+                "categoria_diagnostico": "entrada_invalida",
+                "mensaje": "La consulta debe ser texto no vacío.",
+            }
         # Paso 1: Preprocesamiento de texto
         datos_prep = PreprocesadorAutomocion.procesar(entrada_usuario)
         texto_limpio = datos_prep["texto_procesado"]
-        codigos_detectados = datos_prep["codigos_detectados"]
+        contexto_usuario = " ".join(
+            [m["content"] for m in self.historial if m.get("role") == "user"] + [texto_limpio]
+        ).strip()
 
-        if self._query_pendiente and len(datos_prep["versiones_detectadas"]) == 1 and re.fullmatch(r"(?:es\s+)?(?:la\s+)?V\d+(?:\.\d+)*[.!]?", texto_limpio, re.IGNORECASE):
+        if (
+            self._query_pendiente
+            and len(datos_prep["versiones_detectadas"]) == 1
+            and re.fullmatch(r"(?:es\s+)?(?:la\s+)?V\d+\.\d+[.!]?", texto_limpio, re.IGNORECASE)
+        ):
             query = json.loads(json.dumps(self._query_pendiente))
             query["filtros"]["version"] = datos_prep["versiones_detectadas"][0]
             query["trace_id"] = f"t-{uuid.uuid4().hex[:6]}"
             query["pregunta_original"] = entrada_usuario
+            if "texto_busqueda" in query:
+                query["texto_preprocesado"] = query["texto_busqueda"]
             self._guardar_turno(texto_limpio, json.dumps(query, ensure_ascii=False))
             return {"estado": "valida", "query_json": query, "entidades_detectadas": datos_prep}
 
@@ -729,7 +1205,8 @@ class Agente1:
             return {
                 "estado": "error",
                 "codigo_error": "modelo_no_disponible",
-                "mensaje": mensaje_err
+                "categoria_diagnostico": "modelo_no_disponible",
+                "mensaje": mensaje_err,
             }
 
         salida_strip = salida_llm.strip()
@@ -740,11 +1217,17 @@ class Agente1:
         if salida_strip.upper().startswith("INVALIDA"):
             return {
                 "estado": "rechazo",
-                "mensaje": "Lo siento, solo puedo resolver dudas técnicas sobre automoción y sus manuales."
+                "mensaje": "Lo siento, solo puedo resolver dudas técnicas sobre automoción y sus manuales.",
             }
 
         # B) Detección de intento de JSON (BLOQUEANTE 5)
-        parece_json = salida_strip.startswith("{") or '"texto_busqueda"' in salida_strip or '"intencion"' in salida_strip or '"query_busqueda"' in salida_strip
+        parece_json = (
+            salida_strip.startswith("{")
+            or '"texto_preprocesado"' in salida_strip
+            or '"texto_busqueda"' in salida_strip
+            or '"intencion"' in salida_strip
+            or '"query_busqueda"' in salida_strip
+        )
 
         if parece_json:
             match_json = re.search(r'\{.*\}', salida_strip, re.DOTALL)
@@ -752,7 +1235,9 @@ class Agente1:
                 logger.warning("Salida del modelo parece JSON pero no tiene delimitadores válidos (truncado).")
                 return {
                     "estado": "error",
-                    "mensaje": "Respuesta truncada o JSON malformado recibido del modelo LLM."
+                    "codigo_error": "entrada_invalida",
+                    "categoria_diagnostico": "json_invalido",
+                    "mensaje": "Respuesta truncada o JSON malformado recibido del modelo LLM.",
                 }
 
             try:
@@ -761,47 +1246,80 @@ class Agente1:
                 logger.warning(f"Error al decodificar JSON del modelo: {err}")
                 return {
                     "estado": "error",
-                    "mensaje": "Respuesta truncada o JSON malformado recibido del modelo LLM."
+                    "codigo_error": "entrada_invalida",
+                    "categoria_diagnostico": "json_invalido",
+                    "mensaje": "Respuesta truncada o JSON malformado recibido del modelo LLM.",
                 }
 
-            # Compatibilidad si el LLM usó query_busqueda
-            if "query_busqueda" in query_dict and "texto_busqueda" not in query_dict:
-                query_dict["texto_busqueda"] = query_dict["query_busqueda"]
+            if not isinstance(query_dict, dict):
+                return {
+                    "estado": "error",
+                    "codigo_error": "entrada_invalida",
+                    "categoria_diagnostico": "json_invalido",
+                    "mensaje": "El Query JSON generado no es un objeto.",
+                }
+
+            # Compatibilidad si el LLM usó query_busqueda o texto_preprocesado
+            tiene_txt, txt_val = extract_query_text(query_dict)
+            if tiene_txt and isinstance(txt_val, str) and "texto_busqueda" not in query_dict:
+                query_dict["texto_busqueda"] = txt_val
 
             # Inyectar campos de infraestructura de CTR-004 de forma determinista
             query_dict["trace_id"] = f"t-{uuid.uuid4().hex[:6]}"
             query_dict["conversacion_id"] = self.conversacion_id
             query_dict["pregunta_original"] = texto_limpio
 
-            # Inyectar filtros estructurados
+            # Validación estructural mínima de filtros antes del saneamiento
             filtros = query_dict.get("filtros", {})
             if not isinstance(filtros, dict):
-                return {"estado": "error", "mensaje": "El campo filtros no cumple CTR-004."}
-
-            # Incorporar códigos detectados por regex deterministamente
-            codigos_existentes = filtros.get("codigos", [])
-            if not isinstance(codigos_existentes, list) or any(not isinstance(c, str) for c in codigos_existentes):
-                return {"estado": "error", "mensaje": "El campo codigos no cumple CTR-004."}
-            filtros["codigos"] = list(dict.fromkeys(codigos_existentes + codigos_detectados))
-            versiones = datos_prep["versiones_detectadas"]
-            if len(versiones) == 1:
-                filtros["version"] = versiones[0]
-            elif len(versiones) > 1:
-                self._guardar_turno(texto_limpio, "¿Qué versión necesitas consultar?")
-                return {"estado": "aclaracion", "mensaje": "¿Qué versión necesitas consultar?"}
-            query_dict["filtros"] = filtros
-
-            if "opciones" not in query_dict:
-                query_dict["opciones"] = {"top_k": 3, "incluir_obsoletos": True}
-
-            # Validar esquema contractual CTR-004
-            es_valido, error_val, query_validado = validar_esquema_query_json(query_dict)
-            if not es_valido:
-                logger.warning(f"Fallo de validación de contrato CTR-004: {error_val}")
                 return {
                     "estado": "error",
-                    "mensaje": f"El Query JSON generado no cumple el contrato CTR-004: {error_val}"
+                    "codigo_error": "entrada_invalida",
+                    "categoria_diagnostico": "filtros_incompatibles",
+                    "mensaje": "El campo filtros no cumple CTR-004.",
                 }
+
+            codigos_existentes = filtros.get("codigos", [])
+            if codigos_existentes is None:
+                filtros["codigos"] = []
+            elif not isinstance(codigos_existentes, list) or any(not isinstance(c, str) for c in codigos_existentes):
+                return {
+                    "estado": "error",
+                    "codigo_error": "entrada_invalida",
+                    "categoria_diagnostico": "filtros_incompatibles",
+                    "mensaje": "El campo codigos no cumple CTR-004.",
+                }
+
+            query_dict["filtros"] = filtros
+
+            versiones = datos_prep["versiones_detectadas"]
+            if len(versiones) > 1:
+                self._guardar_turno(texto_limpio, "¿Qué versión necesitas consultar?")
+                return {"estado": "aclaracion", "mensaje": "¿Qué versión necesitas consultar?"}
+
+            # Saneamiento determinista contra modelo, vocabulario cerrado, obsoletos e inventario real
+            query_dict, saneamientos = _sanear_borrador_llm(query_dict, datos_prep, contexto_usuario)
+            if saneamientos:
+                logger.info("Saneamiento determinista aplicado en A1 (%s).", ", ".join(saneamientos))
+
+            # Validar esquema contractual CTR-004 compartido con Agente 2
+            es_valido, error_val, query_validado = validar_esquema_query_json(query_dict)
+            if not es_valido:
+                categoria = (
+                    "filtros_incompatibles"
+                    if any(k in (error_val or "").lower() for k in ("filtro", "componente", "tipo", "version", "codigo", "htm-240"))
+                    else "json_invalido"
+                )
+                logger.warning(f"Fallo de validación de contrato CTR-004 [{categoria}]: {error_val}")
+                return {
+                    "estado": "error",
+                    "codigo_error": "entrada_invalida",
+                    "categoria_diagnostico": categoria,
+                    "mensaje": f"El Query JSON generado no cumple el contrato CTR-004: {error_val}",
+                }
+
+            # Emitir también el nombre contractual texto_preprocesado para A2
+            query_validado["texto_preprocesado"] = query_validado["texto_busqueda"]
 
             # Actualizar historial limitado (ventana deslizante)
             self._guardar_turno(texto_limpio, json.dumps(query_validado, ensure_ascii=False))
@@ -809,14 +1327,14 @@ class Agente1:
             return {
                 "estado": "valida",
                 "query_json": query_validado,
-                "entidades_detectadas": datos_prep
+                "entidades_detectadas": datos_prep,
             }
 
         # C) Aclaración en texto plano (Incompleta)
         self._guardar_turno(texto_limpio, salida_llm)
         return {
             "estado": "aclaracion",
-            "mensaje": salida_llm
+            "mensaje": salida_llm,
         }
 
     def _guardar_turno(self, entrada: str, salida: str):
@@ -1262,7 +1780,7 @@ def redactar_respuesta_con_verificacion(pregunta: str, evidencias: list, agente:
         res_ext = _respuesta_fallback_extractiva(pregunta, evidencias, agente, aviso_obsoleto, reintentos=1)
         if res_ext is not None:
             return res_ext
-        return {"estado": "error", "texto": "Error de comunicación con el modelo redactor.", "fuentes": []}
+        return {"estado": "error", "codigo_error": "modelo_no_disponible", "texto": "Error de comunicación con el modelo redactor.", "fuentes": []}
 
 
 def _redactar_respuesta_con_verificacion(
@@ -1310,6 +1828,7 @@ def _redactar_respuesta_con_verificacion(
             return res_ext
         return {
             "estado": "error",
+            "codigo_error": "modelo_no_disponible",
             "texto": "Error de comunicación con el modelo redactor.",
             "fuentes": [],
             "verificacion": {"valido": False, "citas_validas": [], "citas_falsas": []},
@@ -1624,9 +2143,17 @@ def resolver_evidencias(pregunta: str, respuesta_a2: dict, agente: Agente1, *, v
                 "fuentes": [], "codigo_error": codigo}
     if estado == "ambiguo":
         campo = respuesta_a2.get("campo_ambiguo") or "version"
-        versiones = sorted({e.get("metadata", {}).get("version") for e in evidencias
-                            if isinstance(e, dict) and isinstance(e.get("metadata"), dict)
-                            and isinstance(e["metadata"].get("version"), str)})
+        versiones_cand = set()
+        for e in evidencias:
+            if not isinstance(e, dict) or not isinstance(e.get("metadata"), dict):
+                continue
+            meta = e["metadata"]
+            vers_list = [v for v in (meta.get("versiones") or []) if isinstance(v, str) and v.strip()]
+            if vers_list:
+                versiones_cand.update(vers_list)
+            elif isinstance(meta.get("version"), str) and meta["version"].strip():
+                versiones_cand.add(meta["version"].strip())
+        versiones = sorted(versiones_cand)
         detalle = " (" + ", ".join(versiones) + ")" if versiones else ""
         return {"estado": "aclaracion", "texto": f"¿Qué {campo} necesitas consultar{detalle}?",
                 "fuentes": [], "campo_aclaracion": campo}
@@ -1642,14 +2169,80 @@ def resolver_evidencias(pregunta: str, respuesta_a2: dict, agente: Agente1, *, v
     if estado == "solo_obsoleto" and vigentes:
         return {"estado": "error", "texto": "Estado de obsolescencia incoherente en Agente 2.", "fuentes": []}
     seleccion = vigentes or evidencias
-    listas_versiones = [set(e["metadata"].get("versiones") or []) for e in seleccion]
+    listas_versiones = [
+        set(e["metadata"].get("vigente_para") or e["metadata"].get("versiones") or [])
+        for e in seleccion
+    ]
     comparten_version_vehiculo = all(listas_versiones) and bool(set.intersection(*listas_versiones))
-    versiones = {e["metadata"]["version"] for e in seleccion if e["metadata"].get("version")}
-    if not version and not comparten_version_vehiculo and len(versiones) > 1 and len({e["texto"] for e in seleccion}) > 1:
-        return {"estado": "aclaracion", "texto": "¿Qué versión necesitas consultar (" + ", ".join(sorted(versiones)) + ")?",
+    versiones_vehiculo = set().union(*listas_versiones) if any(listas_versiones) else set()
+    versiones_doc = {e["metadata"]["version"] for e in seleccion if e["metadata"].get("version")}
+    versiones_disp = versiones_vehiculo or versiones_doc
+    if not version and not comparten_version_vehiculo and len(versiones_disp) > 1 and len({e["texto"] for e in seleccion}) > 1:
+        return {"estado": "aclaracion", "texto": "¿Qué versión necesitas consultar (" + ", ".join(sorted(versiones_disp)) + ")?",
                 "fuentes": [], "campo_aclaracion": "version"}
     aviso = None if vigentes else "AVISO: La documentación disponible es OBSOLETA / SUSTITUIDA."
     return redactar_respuesta_con_verificacion(pregunta, seleccion, agente, aviso)
+
+
+def clasificar_diagnostico_turno(
+    resultado_a1: Optional[Dict[str, Any]],
+    respuesta_a2: Optional[Dict[str, Any]],
+    final: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Clasifica internamente el resultado del turno sin exponer secretos al usuario."""
+    estado_final = final.get("estado")
+    codigo = final.get("codigo_error") or (resultado_a1.get("codigo_error") if isinstance(resultado_a1, dict) else None) or ""
+    has_a2 = isinstance(respuesta_a2, dict)
+    estado_a2 = respuesta_a2.get("estado") if has_a2 else None
+    codigo_a2 = (respuesta_a2.get("codigo_error") if has_a2 else None) or ""
+    msg_a2 = (respuesta_a2.get("mensaje_error") if has_a2 else None) or ""
+
+    if estado_final == "respuesta":
+        return {"categoria": "ok", "origen": "pipeline", "codigo_error": "", "detalle": "Turno completado."}
+    if estado_final == "fuera_de_ambito":
+        return {"categoria": "fuera_de_ambito", "origen": "agente1", "codigo_error": "", "detalle": "Consulta fuera del ámbito automotriz."}
+    if estado_final == "aclaracion":
+        return {"categoria": "ambiguedad", "origen": "agente2" if estado_a2 == "ambiguo" else "agente1", "codigo_error": "", "detalle": final.get("campo_aclaracion") or "Se requiere aclaración técnica."}
+    if estado_final == "sin_evidencia":
+        return {"categoria": "ausencia_evidencia", "origen": "agente2" if respuesta_a2 is not None else "agente1", "codigo_error": "", "detalle": "Sin evidencias suficientes en el corpus."}
+
+    if isinstance(resultado_a1, dict) and resultado_a1.get("estado") != "valida" and resultado_a1.get("categoria_diagnostico"):
+        return {
+            "categoria": resultado_a1["categoria_diagnostico"],
+            "origen": "agente1",
+            "codigo_error": resultado_a1.get("codigo_error") or codigo,
+            "detalle": resultado_a1.get("mensaje") or "Error de entrada o modelo en Agente 1.",
+        }
+
+    if respuesta_a2 is not None and estado_a2 == "error":
+        codigo_eff = codigo_a2 or codigo or "indice_no_disponible"
+        msg_lower = msg_a2.lower()
+        if codigo_eff == "entrada_invalida":
+            es_filtro = any(
+                k in msg_lower
+                for k in ("filtro", "código", "codigo", "componente", "tipo_documento", "version", "htm-240")
+            )
+            cat = "filtros_incompatibles" if es_filtro else "json_invalido"
+        elif codigo_eff == "error_verificacion":
+            cat = "error_verificacion"
+        elif codigo_eff in {"indice_no_disponible", "servicio_no_disponible", "tiempo_agotado"} and any(
+            k in msg_lower for k in ("backend", "catálogo", "catalogo", "índice", "indice", "comunicación", "comunicacion", "timeout", "tiempo agotado")
+        ):
+            cat = "backend_no_disponible"
+        else:
+            cat = "error_recuperacion"
+        return {
+            "categoria": cat,
+            "origen": "agente2",
+            "codigo_error": codigo_eff,
+            "detalle": msg_a2 or "Error devuelto por Agente 2.",
+        }
+
+    if estado_final == "error_verificacion" or codigo == "error_verificacion":
+        return {"categoria": "error_verificacion", "origen": "verificador", "codigo_error": "error_verificacion", "detalle": final.get("texto") or "Fallo de verificación de citas/respaldo."}
+    if codigo == "modelo_no_disponible":
+        return {"categoria": "modelo_no_disponible", "origen": "llm", "codigo_error": "modelo_no_disponible", "detalle": final.get("texto") or "Modelo LLM no disponible."}
+    return {"categoria": "error_recuperacion", "origen": "pipeline", "codigo_error": codigo or "servicio_no_disponible", "detalle": final.get("texto") or "Error de recuperación o procesamiento."}
 
 
 def _ejecutar_turno(pregunta: str, agente: Agente1, agente2, nueva_consulta: bool) -> dict:
@@ -1675,14 +2268,23 @@ def _ejecutar_turno(pregunta: str, agente: Agente1, agente2, nueva_consulta: boo
         with agente.presupuesto_llm():
             resultado = agente.procesar_consulta(pregunta, nueva_consulta=nueva_consulta)
             if resultado["estado"] != "valida":
-                final = {"estado": {"rechazo": "fuera_de_ambito"}.get(resultado["estado"], resultado["estado"]),
-                         "texto": resultado.get("mensaje", ""), "fuentes": []}
+                final = {
+                    "estado": {"rechazo": "fuera_de_ambito"}.get(resultado["estado"], resultado["estado"]),
+                    "texto": resultado.get("mensaje", ""),
+                    "fuentes": [],
+                    **({"codigo_error": resultado["codigo_error"]} if resultado.get("codigo_error") else {}),
+                }
             else:
                 query = resultado["query_json"]
                 trace = query["trace_id"]
                 version_pedida = query["filtros"]["version"]
                 try:
                     respuesta_a2 = agente2(query)
+                except TimeoutError:
+                    logger.error("Timeout en la llamada local a Agente 2 (trace=%s).", trace)
+                    respuesta_a2 = {"estado": "error", "evidencias": [],
+                                    "mensaje_error": "Tiempo agotado al comunicarse con Agente 2.",
+                                    "codigo_error": "tiempo_agotado"}
                 except Exception as exc:
                     logger.error("Fallo en la llamada local a Agente 2 (%s).", type(exc).__name__)
                     respuesta_a2 = {"estado": "error", "evidencias": [],
@@ -1697,7 +2299,7 @@ def _ejecutar_turno(pregunta: str, agente: Agente1, agente2, nueva_consulta: boo
                     final.update(estado=aclaracion["estado"], texto=aclaracion["mensaje"])
     except Exception as exc:
         logger.error("Error controlado al procesar la consulta (%s).", type(exc).__name__)
-        final = {"estado": "error", "texto": "No se pudo procesar la consulta.", "fuentes": []}
+        final = {"estado": "error", "codigo_error": "servicio_no_disponible", "texto": "No se pudo procesar la consulta.", "fuentes": []}
     estado = final["estado"]
     codigo = ""
     if estado in {"error", "error_verificacion"}:
@@ -1707,6 +2309,25 @@ def _ejecutar_turno(pregunta: str, agente: Agente1, agente2, nueva_consulta: boo
         if not codigo:
             codigo = "error_verificacion"
         estado = "error"
+    diagnostico_interno = clasificar_diagnostico_turno(resultado, respuesta_a2, {**final, "codigo_error": codigo or final.get("codigo_error")})
+    if estado == "error":
+        logger.warning(
+            "Diagnóstico de turno [categoria=%s origen=%s trace_id=%s codigo=%s estado_a2=%s]: %s",
+            diagnostico_interno["categoria"],
+            diagnostico_interno["origen"],
+            trace,
+            codigo,
+            respuesta_a2["estado"] if respuesta_a2 is not None else None,
+            diagnostico_interno["detalle"],
+        )
+    elif estado in {"sin_evidencia", "aclaracion"}:
+        logger.info(
+            "Resultado de turno [categoria=%s origen=%s trace_id=%s estado_a2=%s]",
+            diagnostico_interno["categoria"],
+            diagnostico_interno["origen"],
+            trace,
+            respuesta_a2["estado"] if respuesta_a2 is not None else None,
+        )
     if estado != "aclaracion":
         agente.finalizar_consulta()
     fuentes = []
@@ -1734,7 +2355,8 @@ def _ejecutar_turno(pregunta: str, agente: Agente1, agente2, nueva_consulta: boo
         except Exception as exc:
             logger.debug("CTR-003: No se pudo registrar turno en Backend: %s", exc)
     return {"resultado_agente1": resultado, "respuesta_agente2": respuesta_a2,
-            "decision": final["estado"], "respuesta_final": final, "respuesta_ctr001": respuesta}
+            "decision": final["estado"], "respuesta_final": final, "respuesta_ctr001": respuesta,
+            "diagnostico_interno": diagnostico_interno}
 
 
 def consultar_asistente(pregunta: str, agente: Agente1, agente2=simulador_agente_2,

@@ -165,3 +165,69 @@ class TestRegresionesBusqueda(unittest.TestCase):
         # Codificación sin prefijo
         vec_no_prefix = client.encode("consulta", use_prefix=False)
         self.assertEqual(len(vec_no_prefix), 2)
+
+    def test_regresion_9_bloque1_ctr004_a2(self):
+        """Regresiones Bloque 1: listas vacías, DTC, versiones documentales, vigente_para y top_k."""
+        from Agents.Agent_2.src.services.filter_vocab import adapt_explicit_filters
+        from Agents.Agent_2.src.services.filter_inference import infer_version
+        from Agents.Agent_2.src.services.filters import filter_chunks
+        from Agents.Agent_2.src.services.pipeline import Agent2Pipeline
+        from Agents.Agent_2.src.testing.backend_simulator import BackendSimulator, SimulatedSession
+
+        # 1.4: Listas vacías no provocan entrada_invalida
+        validos, descartados = adapt_explicit_filters({"tipo_documento": [], "codigos": []})
+        self.assertEqual(validos, {})
+        self.assertEqual(descartados, {})
+
+        # 1.3: Versiones de documento no se confunden con versión de vehículo
+        self.assertIsNone(infer_version("HTM240-PRC-003@1.0"))
+        self.assertIsNone(infer_version("PRC-003 v1.0"))
+        self.assertEqual(infer_version("PRC-003 v1.0 para la V2.0"), "V2.0")
+
+        # 1.2: Extracción incluye DTC-001 y CMP-08 excluyendo HTM-240
+        tokens = extract_code_tokens("DTC-001 y CMP-08 del ThermoDrive HTM-240")
+        self.assertEqual(tokens, ["DTC-001", "CMP-08"])
+
+        # 1.6: incluir_obsoletos=False conserva obsoleto con vigente_para aplicable a la versión
+        chunks = [
+            {
+                "chunk_id": "HTM240-PRC-003@1.0_p1",
+                "texto": "Corriente nominal bomba auxiliar 3,5 A en V1.0.",
+                "documento": "HTM240-PRC-003",
+                "seccion": "1.0",
+                "pagina": 1,
+                "versiones": ["V1.0"],
+                "componente": "bateria",
+                "tipo_documento": "procedimiento",
+                "obsoleto": True,
+                "sustituido_por": "HTM240-PRC-003@2.0",
+                "vigente_para": ["V1.0"],
+                "fecha_revision": "2025-01-01",
+                "orden_en_seccion": 1,
+                "version_documento": "1.0",
+                "afectado_por": [],
+                "ids_referenciados": ["PRC-003"],
+            }
+        ]
+        self.assertEqual(
+            len(filter_chunks(chunks, {"version": "V1.0", "incluir_obsoletos": False})),
+            1,
+        )
+        self.assertEqual(
+            len(filter_chunks(chunks, {"incluir_obsoletos": False})),
+            0,
+        )
+
+        # 1.7 / 1.4: Pipeline rechaza top_k > 200 y acepta codigos: [] / tipo_documento: []
+        sim = BackendSimulator(chunks)
+        from Agents.Agent_2.src.clients.backend import BackendAPIClient
+        client = BackendAPIClient("http://backend.test", sim.modelo_embeddings, session=SimulatedSession(sim))
+        pipe = Agent2Pipeline(backend_client=client, embedding_client=lambda t: sim.embed_query(f"query: {t}"))
+        res_bad_k = pipe.procesar_consulta({"texto_preprocesado": "bomba", "opciones": {"top_k": 201}})
+        self.assertEqual(res_bad_k["estado"], "error")
+        self.assertEqual(res_bad_k["codigo_error"], "entrada_invalida")
+
+        res_empty_lists = pipe.procesar_consulta(
+            {"texto_preprocesado": "corriente bomba auxiliar", "filtros": {"codigos": [], "tipo_documento": []}, "opciones": {"top_k": 3}}
+        )
+        self.assertNotEqual(res_empty_lists.get("codigo_error"), "entrada_invalida")

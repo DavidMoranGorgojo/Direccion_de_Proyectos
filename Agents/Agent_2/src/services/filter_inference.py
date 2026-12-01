@@ -41,6 +41,13 @@ _VERSION_RE = re.compile(
     re.IGNORECASE,
 )
 
+_DOC_VERSION_RE = re.compile(
+    r"\b(?:HTM240-)?(?:DTC|MNT|CAT|BOL|MAN|OPE|PRC|DIA|ADV|SEG|HIS|ESQ|DIC)-\d{3}"
+    r"\s*(?:@|v|versi[oó]n\s*)[vV]?\d+[.,]\d+\b"
+    r"|\b(?:edici[oó]n|versi[oó]n\s+del\s+documento|versi[oó]n\s+documental)\s*[vV]?\d+[.,]\d+\b",
+    re.IGNORECASE,
+)
+
 # Alias seguros para inferir componente (excluye palabras genéricas sueltas como "motor").
 INFERRED_COMPONENT_ALIASES = {
     "circuito_motor": "motor",
@@ -360,9 +367,10 @@ def load_catalogs(
 def infer_version(text):
     """Devuelve la versión solo si la consulta menciona exactamente una."""
     text = _require_text(text)
+    cleaned = _DOC_VERSION_RE.sub(" ", text)
     versions = {
         f"V{int(match.group(1))}.{int(match.group(2))}"
-        for match in _VERSION_RE.finditer(text)
+        for match in _VERSION_RE.finditer(cleaned)
     }
 
     if len(versions) == 1:
