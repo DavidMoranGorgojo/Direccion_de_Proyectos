@@ -49,8 +49,9 @@ class RevisionFinal(unittest.TestCase):
                     self.assertNotIn('secreto', json.dumps(registro))
 
     def test_jsonl_real_un_registro_por_turno(self):
+        # «hola» ya no llega al LLM (se responde como saludo, bloque 2.7): se usa una consulta ajena.
         with patch.object(core, 'registrar_turno_auditoria', self.registrar_real), patch('builtins.open', mock_open()) as archivo:
-            core.consultar_asistente('hola', agente('INVALIDA'))
+            core.consultar_asistente('receta de paella', agente('INVALIDA'))
             escrituras = archivo().write.call_args_list
             self.assertEqual(len(escrituras), 1)
             linea = escrituras[0].args[0]
@@ -94,13 +95,24 @@ class RevisionFinal(unittest.TestCase):
         self.assertEqual(obj.aclaraciones_consecutivas, 1)
         self.assertNotIn('filtro anterior', json.dumps(obj._consultar_llm.call_args.args[0]))
 
-    def test_aclaracion_resuelta_y_nueva_pregunta_no_mezclan_contexto(self):
+    def test_aclaracion_resuelta_cierra_pendiente_y_conserva_memoria(self):
+        # Bloque 2.8: al resolverse la consulta se cierra el estado pendiente, pero la
+        # conversación se conserva para las preguntas de seguimiento. El clasificador recibe
+        # la instrucción de ignorarla si la nueva pregunta es independiente.
         obj = agente('¿Qué vehículo?', QUERY, TEXTO, 'INVALIDA')
         core.consultar_asistente('par de culata anterior', obj)
         self.assertEqual(core.consultar_asistente('Golf 7', obj, recuperar)['estado'], 'respuesta')
-        self.assertEqual(obj.historial, [])
+        self.assertFalse(obj.consulta_pendiente)
+        self.assertIsNone(obj._query_pendiente)
+        self.assertEqual(obj.aclaraciones_consecutivas, 0)
+        self.assertEqual([m['content'] for m in obj.historial],
+                         ['par de culata anterior', '¿Qué vehículo?', 'Golf 7', TEXTO])
         core.consultar_asistente('pregunta independiente', obj)
-        self.assertEqual(len(obj._consultar_llm.call_args.args[0]), 2)
+        mensajes = obj._consultar_llm.call_args.args[0]
+        self.assertIn('Si la consulta es independiente', mensajes[0]['content'])
+        self.assertEqual(mensajes[-1]['content'], 'pregunta independiente')
+        # El rechazo de la pregunta independiente no borra la memoria anterior ni la contamina.
+        self.assertNotIn('pregunta independiente', [m['content'] for m in obj.historial])
 
     def test_respuesta_version_conserva_query_y_codigos_pendientes(self):
         for entrada in ('Es la versión V1.1', 'V1.1', 'v1.1'):
@@ -119,7 +131,10 @@ class RevisionFinal(unittest.TestCase):
                 self.assertEqual(recibidas[1]['texto_busqueda'], recibidas[0]['texto_busqueda'])
                 self.assertEqual(recibidas[1]['filtros']['codigos'], ['HTM-0142'])
                 self.assertEqual(recibidas[1]['filtros']['version'], 'V1.1')
-                self.assertEqual(obj.historial, [])
+                # Bloque 2.8: la consulta pendiente se cierra y el intercambio queda en memoria.
+                self.assertIsNone(obj._query_pendiente)
+                self.assertFalse(obj.consulta_pendiente)
+                self.assertEqual(obj.historial[-1]['content'], TEXTO)
                 self.assertEqual(obj._consultar_llm.call_count, 2)
 
     def test_salida_terminal_limpia_memoria_en_errores_y_rechazo(self):
