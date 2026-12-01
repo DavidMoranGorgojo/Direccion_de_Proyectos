@@ -47,6 +47,10 @@ PYTHONPATH=src python -m ingesta --entrada /ruta/ThermoDrive_HTM240_Alumnos_PDF 
 
 La [guía de Apptainer](../../apptainer/README.md) describe el arranque de PostgreSQL + pgvector y la ingesta. Para una carga puntual, usa ARSOFT_MANUALES_DIR con el script apptainer/run-ingesta.sh cuando la instancia arsoft-db esté en ejecución. Si lanzas la ingesta desde Python en el host, configura DATABASE_URL hacia una base PostgreSQL de pruebas con pgvector.
 
+> **Opciones con `run-ingesta.sh`.** Sin argumentos, la imagen ejecuta `--cargar`. Si se le pasa cualquier opción, sustituye a ese valor por defecto, así que hay que repetir `--cargar`: por ejemplo, `ARSOFT_MANUALES_DIR=/ruta bash apptainer/run-ingesta.sh --cargar --incluir-sustituidos`. Sin `--cargar` solo genera los JSONL en `~/arsoft-state/ingesta/salida`, no toca PostgreSQL y termina con éxito.
+>
+> La imagen se ejecuta con `--cleanenv` y solo recibe `DATABASE_URL`. `EMBEDDING_MODEL`, `EMBEDDING_PREFIX` y `MAX_TOKENS_CHUNK` no se pueden cambiar con Apptainer: usan los valores por defecto de `config.py`.
+
 ## Salidas
 
 En la carpeta `--salida`:
@@ -85,11 +89,11 @@ El `chunk_id` depende del documento, la sección, el orden y el contenido: si el
 
 La ingesta escribe su resumen en `informe_ingesta.json`, dentro de la carpeta de salida. El de cada carga completa del corpus se guarda en Markdown en `informes/`, con documentos, fragmentos, excluidos, avisos y errores. El último es [`informes/2026-11-24_v20261124-143244.md`](informes/2026-11-24_v20261124-143244.md): 32 documentos, 199 fragmentos, 0 errores y 4 catálogos.
 
-> Ese informe se generó antes de que la exclusión de sustituidos pasara a ser el comportamiento por defecto, así que indexó `MNT-001 v1.0` y `PRC-003 v1.0` marcados como obsoletos. Con el código actual, una carga sin opciones los deja en `excluidos` (2 fragmentos menos); para reproducir aquel índice hay que usar `--incluir-sustituidos`.
+> Ese informe se generó antes de que la exclusión de sustituidos pasara a ser el comportamiento por defecto, así que indexó `MNT-001 v1.0` y `PRC-003 v1.0` marcados como obsoletos. Con el código actual, una carga sin opciones los deja en `excluidos` (2 fragmentos menos); para reproducir aquel índice hay que cargar con `--cargar --incluir-sustituidos`.
 
 ## Valores provisionales (puntos abiertos de CTR-002)
 
-Todos están en `config.py` o se cambian por variable de entorno, sin tocar el resto del código:
+Todos están en `config.py`. Los que tienen variable de entorno solo se cambian así ejecutando la ingesta con Python en el host: con Apptainer la imagen solo recibe `DATABASE_URL`.
 
 | Punto | Valor actual | Dónde |
 |---|---|---|
