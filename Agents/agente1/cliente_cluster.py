@@ -485,3 +485,58 @@ class ClienteClusterLegio:
             resultado["mensaje"] = f"Error al contactar con el clúster: {type(err).__name__}"
 
         return resultado
+
+
+# =============================================================================
+# SELECCIÓN DE PROVEEDOR Y DISPONIBILIDAD SIN INFERENCIA
+# =============================================================================
+
+def cluster_solicitado(base_url: Optional[str] = None) -> bool:
+    """True si la configuración pide el clúster Legio (misma regla que usa Agente1)."""
+    return (
+        os.environ.get("LLM_PROVIDER", "").lower() in ("cluster", "legio")
+        or "4000" in str(base_url or "")
+        or os.environ.get("LLM_BASE_URL", "").startswith("http://localhost:4000")
+    )
+
+
+def comprobar_disponibilidad_legio(base_url: Optional[str] = None, api_key: Optional[str] = None,
+                                   roles: Optional[List[str]] = None,
+                                   timeout_s: float = 2.0) -> Dict[str, Any]:
+    """Disponibilidad del clúster sin generar texto: clave, túnel y GET {base_url}/models.
+
+    Devuelve {"ok": bool, "estado": str}. Nunca incluye la clave en el resultado ni en logs.
+      - sin_credenciales / tunel_inactivo / sin_autorizacion / modelo_no_encontrado /
+        no_disponible  -> ok False
+      - operativo (los roles aparecen en /models) o alcanzable (el servidor responde pero no
+        publica /models: 404/405) -> ok True
+    """
+    base = (base_url or os.environ.get("LLM_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
+    clave = api_key or resolver_api_key()
+    if not clave:
+        return {"ok": False, "estado": "sin_credenciales"}
+
+    match = re.search(r"://([^:/]+):?(\d+)?", base)
+    host = match.group(1) if match else "127.0.0.1"
+    puerto = int(match.group(2)) if match and match.group(2) else (443 if base.startswith("https") else 80)
+    if host in ("localhost", "127.0.0.1") and not verificar_puerto_abierto("127.0.0.1", puerto, timeout_s):
+        return {"ok": False, "estado": "tunel_inactivo"}
+
+    peticion = urllib.request.Request(f"{base}/models", headers={"Authorization": f"Bearer {clave}"})
+    try:
+        with urllib.request.urlopen(peticion, timeout=timeout_s) as respuesta:
+            cuerpo = json.loads(respuesta.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        if err.code in (401, 403):
+            return {"ok": False, "estado": "sin_autorizacion"}
+        if err.code in (404, 405):
+            return {"ok": True, "estado": "alcanzable"}
+        return {"ok": False, "estado": "no_disponible"}
+    except (urllib.error.URLError, OSError, ValueError):
+        return {"ok": False, "estado": "no_disponible"}
+
+    ids = {m.get("id") for m in cuerpo.get("data", []) if isinstance(m, dict)} if isinstance(cuerpo, dict) else set()
+    esperados = [r for r in (roles or [ROL_RAPIDO, ROL_POTENTE]) if r]
+    if ids and any(r not in ids for r in esperados):
+        return {"ok": False, "estado": "modelo_no_encontrado"}
+    return {"ok": True, "estado": "operativo"}

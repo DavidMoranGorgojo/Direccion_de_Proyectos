@@ -20,6 +20,11 @@ from pydantic import BaseModel, Field
 from .agente1.core import Agente1, MODELO_LLM, OLLAMA_URL, consultar_asistente, simulador_agente_2
 
 try:
+    from .agente1.cliente_cluster import cluster_solicitado, comprobar_disponibilidad_legio
+except ImportError:  # imagen sin cliente_cluster: solo Ollama
+    cluster_solicitado = comprobar_disponibilidad_legio = None
+
+try:
     from .Agent_2.src.services.pipeline import recuperar_evidencias
     from .Agent_2.src.services.runtime import check_readiness
 except ImportError:
@@ -154,19 +159,8 @@ def query(data: Query):
             else:
                 agente2_impl = simulador_agente_2
 
+            # CTR-003: Backend registra el turno en POST /consulta; Agentes no envía registros.
             result = consultar_asistente(data.pregunta, current.agent, agente2=agente2_impl)
-
-            # CTR-003: Registro automático de consulta y trazabilidad en Backend
-            with suppress(Exception):
-                from .agente1.cliente_backend import ClienteBackendAgentes
-                ClienteBackendAgentes().registrar_turno({
-                    "trace_id": result.get("trace_id", uuid4().hex),
-                    "conversacion_id": cid,
-                    "pregunta": data.pregunta,
-                    "estado": result.get("estado"),
-                    "codigo_error": result.get("codigo_error", ""),
-                    "fuentes": [f.get("chunk_id") if isinstance(f, dict) else str(f) for f in result.get("fuentes", [])],
-                })
     finally:
         with lock:
             current.touched = time.monotonic()
@@ -202,24 +196,57 @@ def close(conversacion_id: str):
     return Response(status_code=204)
 
 
-@app.get("/agentes/salud")
-def health():
-    if USE_REAL_AGENT2:
-        if recuperar_evidencias is None:
-            return JSONResponse({"status": "unavailable", "recuperacion": "agente2_no_disponible"}, status_code=503)
-        recuperacion_modo = "agente2"
-    else:
-        recuperacion_modo = "mock"
-
+def _salud_llm() -> tuple[str, dict]:
+    """Proveedor configurado y su disponibilidad, sin generar texto."""
+    if cluster_solicitado is None:
+        if os.getenv("LLM_PROVIDER", "").lower() in ("cluster", "legio"):
+            return "legio", {"ok": False, "estado": "cliente_cluster_no_disponible"}
+    elif cluster_solicitado(OLLAMA_URL):
+        roles = [os.getenv("LLM_ROL_RAPIDO") or "rapido", os.getenv("LLM_ROL_POTENTE") or "potente"]
+        return "legio", comprobar_disponibilidad_legio(roles=roles)
     try:
-        response = httpx.get(f"{OLLAMA_URL.rstrip('/')}/models", timeout=3, trust_env=False)
+        response = httpx.get(f"{OLLAMA_URL.rstrip('/')}/models", timeout=2, trust_env=False)
         response.raise_for_status()
         if MODELO_LLM not in {item["id"] for item in response.json()["data"]}:
-            raise ValueError("Modelo no encontrado")
-    except (httpx.HTTPError, ValueError, KeyError):
-        return JSONResponse({"status": "unavailable", "recuperacion": recuperacion_modo}, status_code=503)
+            return "ollama", {"ok": False, "estado": "modelo_no_encontrado"}
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        return "ollama", {"ok": False, "estado": "no_disponible"}
+    return "ollama", {"ok": True, "estado": "operativo"}
+
+
+_modelos_a2_verificados = False
+
+
+def _salud_agente2() -> dict:
+    """Índice y catálogos en cada llamada; la inferencia BGE-M3/reranker solo hasta que funcione
+    una vez (los modelos se cargan una vez por proceso y no se descargan)."""
+    global _modelos_a2_verificados
+    readiness = check_readiness(load_models=not _modelos_a2_verificados)
+    if readiness["status"] == "ok":
+        _modelos_a2_verificados = True
+    elif readiness["status"] == "partial" and _modelos_a2_verificados:
+        readiness = {**readiness, "status": "ok", "modelos_verificados": True}
+    return readiness
+
+
+@app.get("/agentes/salud")
+def health():
+    """Disponibilidad real: 200 solo si el proveedor LLM y (con USE_REAL_AGENT2) el Agente 2
+    están operativos. Backend /ready solo mira el código HTTP, por eso cualquier fallo es 503."""
+    if USE_REAL_AGENT2 and recuperar_evidencias is None:
+        return JSONResponse({"status": "unavailable", "recuperacion": "agente2_no_disponible"}, status_code=503)
+    detalle = {"http": "ok", "recuperacion": "agente2" if USE_REAL_AGENT2 else "mock"}
+
+    proveedor, llm = _salud_llm()
+    detalle.update(proveedor=proveedor, llm=llm["estado"])
+    ok = llm["ok"]
+
     if USE_REAL_AGENT2:
-        readiness = check_readiness()
-        if readiness["status"] != "ok":
-            return JSONResponse({**readiness, "recuperacion": recuperacion_modo}, status_code=503)
-    return {"status": "ok", "recuperacion": recuperacion_modo}
+        readiness = _salud_agente2()
+        detalle.update(agente2=readiness["status"], indice=readiness.get("indice"),
+                       codigo_error=readiness.get("codigo_error", ""))
+        ok = ok and readiness["status"] == "ok"
+
+    if not ok:
+        return JSONResponse({"status": "unavailable", **detalle}, status_code=503)
+    return {"status": "ok", **detalle}

@@ -35,9 +35,9 @@ Configurar las variables de entorno antes de arrancar los servicios (o definirla
 | `OLLAMA_TIMEOUT_S` | `10` | Timeout por petición LLM en segundos. |
 | `ARSOFT_SERVICE_TOKEN` | *(vacío en dev)* | Token de autenticación Bearer entre Backend y Agentes (CTR-001/007). |
 | `USE_REAL_AGENT2` | `0` | `1` activa el pipeline real de Agente 2; `0` usa el simulador integrado en A1. |
-| `BACKEND_URL` | `http://localhost:8000` | URL del Backend real para registro (CTR-003) e historial (CTR-007). |
+| `BACKEND_URL` | `http://localhost:8000` | URL del Backend real para leer el historial (CTR-007). El registro de consultas (CTR-003) lo escribe Backend en `POST /consulta`; Agentes no lo envía. |
 | `AGENT2_BACKEND_BASE_URL` | `http://localhost:8000` | URL del Backend para búsqueda vectorial/léxica en Agente 2. |
-| `ARSOFT_AUDIT_PATH` | `agente1_registros.jsonl` | Ruta del archivo de auditoría local en contingencia JSONL. |
+| `ARSOFT_AUDIT_PATH` | `agente1_registros.jsonl` | Auditoría técnica local de Agentes (una línea por `trace_id`: estado, estado de A2, `chunk_id` y latencia; sin pregunta ni respuesta). |
 
 ---
 
@@ -103,7 +103,8 @@ pytest Test/test_Agents -v
 
 La suite cubre 118 casos:
 - `test_agente1.py` (28 tests): Preprocesador, regex DTC/REF, normalizador universal CTR-004, verificación de citas.
-- `test_cliente_backend.py` (15 tests): Registro CTR-003, login CTR-005, historial CTR-006/CTR-007, resiliencia offline JSONL e idempotencia.
+- `test_cliente_backend.py` (11 tests): lectura del registro CTR-003, login CTR-005 e historial CTR-007 contra un simulador con el formato real del Backend.
+- `test_bloque3_integracion.py` (5 tests): sin envíos a rutas inexistentes, auditoría JSONL idempotente por `trace_id` y una sola lectura de historial por sesión.
 - `test_integracion_pr8_pr9.py` (48 tests): Integración completa A1 ↔ A2, contratos, oráculo y benchmark.
 - `test_revision_final.py` (27 tests): Robustez ante ambigüedades, límites de aclaración y obsolescencia.
 
