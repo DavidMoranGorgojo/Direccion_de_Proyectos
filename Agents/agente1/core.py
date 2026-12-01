@@ -56,6 +56,7 @@ try:
         TimeoutClusterError,
         ModeloNoValidoError,
         resolver_api_key,
+        cluster_solicitado,
     )
 except ImportError:
     try:
@@ -69,9 +70,11 @@ except ImportError:
             TimeoutClusterError,
             ModeloNoValidoError,
             resolver_api_key,
+            cluster_solicitado,
         )
     except ImportError:
         ClienteClusterLegio = None
+        cluster_solicitado = None
 
 # ============================================================================
 # 1. ESQUEMA FORMAL DEL QUERY JSON (CTR-004)
@@ -422,9 +425,13 @@ class Agente1:
         self.base_url = base_url
         self.max_turnos = max_turnos
         self.conversacion_id = conversacion_id
-        self.timeout_s = float(timeout_s if timeout_s is not None else os.environ.get("OLLAMA_TIMEOUT_S", "10"))
+        # Presupuesto LLM del turno: con Legio manda LLM_TIMEOUT_S; si no, OLLAMA_TIMEOUT_S.
+        timeout_env = os.environ.get("OLLAMA_TIMEOUT_S", "10")
+        if cluster_solicitado is not None and cluster_solicitado(base_url) and os.environ.get("LLM_TIMEOUT_S"):
+            timeout_env = os.environ["LLM_TIMEOUT_S"]
+        self.timeout_s = float(timeout_s if timeout_s is not None else timeout_env)
         if not math.isfinite(self.timeout_s) or self.timeout_s <= 0:
-            raise ValueError("OLLAMA_TIMEOUT_S debe ser un número positivo y finito")
+            raise ValueError("LLM_TIMEOUT_S / OLLAMA_TIMEOUT_S debe ser un número positivo y finito")
         self.cliente = OpenAI(base_url=base_url, api_key="ollama", timeout=self.timeout_s,
                               max_retries=0) if OpenAI else None
         self.historial: List[Dict[str, str]] = []
@@ -447,12 +454,7 @@ class Agente1:
             self.modelo_redactor = getattr(self.cliente_cluster, "modelo_potente", "potente")
             self.base_url = getattr(self.cliente_cluster, "base_url", "http://localhost:4000/v1")
         elif ClienteClusterLegio is not None:
-            activar_cluster = (
-                os.environ.get("LLM_PROVIDER", "").lower() in ("cluster", "legio")
-                or "4000" in str(base_url)
-                or os.environ.get("LLM_BASE_URL", "").startswith("http://localhost:4000")
-            )
-            if activar_cluster:
+            if cluster_solicitado(base_url):
                 try:
                     c_url = base_url if "4000" in str(base_url) else None
                     self.cliente_cluster = ClienteClusterLegio(

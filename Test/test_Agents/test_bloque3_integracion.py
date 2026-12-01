@@ -112,6 +112,28 @@ class RutasRealesDelBackend(unittest.TestCase):
             self.assertFalse(hasattr(ClienteBackendAgentes, muerto), f"{muerto} apunta a una ruta inexistente")
 
 
+class PresupuestoTemporal(unittest.TestCase):
+    def agente(self, **env):
+        base = {"LLM_PROVIDER": "", "LLM_BASE_URL": "", "LLM_TIMEOUT_S": "", "LLM_KEY": "",
+                "OLLAMA_TIMEOUT_S": "180"}
+        with patch.dict("os.environ", {**base, **env}), \
+                patch("Agents.agente1.cliente_cluster.resolver_api_key", return_value=None):
+            return Agente1(base_url="http://127.0.0.1:11434/v1")
+
+    def test_legio_usa_llm_timeout_s(self):
+        agente = self.agente(LLM_PROVIDER="legio", LLM_TIMEOUT_S="40")
+        self.assertIsNotNone(agente.cliente_cluster)
+        self.assertEqual((agente.timeout_s, agente.cliente_cluster.timeout_s), (40.0, 40.0))
+
+    def test_legio_sin_llm_timeout_s_conserva_ollama_timeout_s(self):
+        self.assertEqual(self.agente(LLM_PROVIDER="legio").timeout_s, 180.0)
+
+    def test_ollama_ignora_llm_timeout_s(self):
+        agente = self.agente(LLM_TIMEOUT_S="40")
+        self.assertIsNone(agente.cliente_cluster)
+        self.assertEqual(agente.timeout_s, 180.0)
+
+
 class _ServidorModels:
     """Servidor local que imita GET /v1/models del clúster y anota las rutas pedidas."""
 
