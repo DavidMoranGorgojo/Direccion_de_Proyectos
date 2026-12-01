@@ -41,26 +41,11 @@ export DATABASE_URL=postgresql://usuario:clave@localhost:5432/bd
 PYTHONPATH=src python -m ingesta --entrada /ruta/ThermoDrive_HTM240_Alumnos_PDF --salida salida_ingesta --cargar --crear-esquema
 ```
 
-`--crear-esquema` aplica `Backend/db/init/01_conocimiento.sql` (no hace falta si la base de datos ya lo ejecutó al arrancar). Otras opciones: `--indice-version v1.0`, `--no-activar`, `--incluir-sustituidos`. Por defecto los documentos sustituidos (`MNT-001 v1.0` y `PRC-003 v1.0`) no se indexan y aparecen en `excluidos` del informe. La versión activa nunca se recarga: para reindexar se usa una versión nueva.
+`--crear-esquema` aplica el esquema unificado de `Backend/db/init/01_conocimiento.sql` (conocimiento, aplicacion y `vector(1024)`; no hace falta si la base ya lo ejecutó al arrancar). Otras opciones: `--indice-version v1.0`, `--no-activar`, `--excluir-sustituidos` y `--incluir-sustituidos` (opción avanzada). Por defecto se excluyen los documentos sustituidos (`MNT-001 v1.0` y `PRC-003 v1.0`) y aparecen en `excluidos` del informe. Con `--incluir-sustituidos` se indexan marcados con `obsoleto`, `sustituido_por` y `vigente_para`; la API filtra por `vigente_para`. Así, PRC-003 v1.0 puede recuperarse para V1.0 cuando se habilita la inclusión. La versión activa nunca se recarga: para reindexar se usa una versión nueva.
 
-Para probar sin la infraestructura del departamento basta un pgvector suelto:
+## Ejecución con Apptainer
 
-```bash
-docker run -d --name pgvector-prueba -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=thermodrive -p 5433:5432 pgvector/pgvector:pg16
-export DATABASE_URL=postgresql://postgres:postgres@localhost:5433/thermodrive
-```
-
-## Ejecución en Docker
-
-```bash
-docker build -t backend-ingesta Backend/ingesta
-docker run --rm --network <red-del-proyecto> \
-  -e DATABASE_URL=postgresql://usuario:clave@backend-db:5432/bd \
-  -v /ruta/data/manuales:/data/manuales:ro -v ingesta_salida:/data/salida -v hf_cache:/cache/huggingface \
-  backend-ingesta
-```
-
-El servicio `backend-ingesta` del `compose.yaml` del backend debe montar `data/manuales` en solo lectura y un volumen para la caché del modelo.
+La [guía de Apptainer](../../apptainer/README.md) describe el arranque de PostgreSQL + pgvector y la ingesta. Para una carga puntual, usa ARSOFT_MANUALES_DIR con el script apptainer/run-ingesta.sh cuando la instancia arsoft-db esté en ejecución. Si lanzas la ingesta desde Python en el host, configura DATABASE_URL hacia una base PostgreSQL de pruebas con pgvector.
 
 ## Salidas
 
@@ -83,7 +68,7 @@ En la carpeta `--salida`:
   "versiones": ["V1.1", "V2.0"],
   "vigente_para": [],
   "tipo_documento": "procedimiento",
-  "componente": null,
+  "componente": "sistema",
   "seccion": "Pasos",
   "pagina": 1,
   "orden_en_seccion": 1,
@@ -96,6 +81,12 @@ En la carpeta `--salida`:
 
 El `chunk_id` depende del documento, la sección, el orden y el contenido: si el texto no cambia, no cambia al reindexar.
 
+## Informes de ingesta
+
+La ingesta escribe su resumen en `informe_ingesta.json`, dentro de la carpeta de salida. El de cada carga completa del corpus se guarda en Markdown en `informes/`, con documentos, fragmentos, excluidos, avisos y errores. El último es [`informes/2026-11-24_v20261124-143244.md`](informes/2026-11-24_v20261124-143244.md): 32 documentos, 199 fragmentos, 0 errores y 4 catálogos.
+
+> Ese informe se generó antes de que la exclusión de sustituidos pasara a ser el comportamiento por defecto, así que indexó `MNT-001 v1.0` y `PRC-003 v1.0` marcados como obsoletos. Con el código actual, una carga sin opciones los deja en `excluidos` (2 fragmentos menos); para reproducir aquel índice hay que usar `--incluir-sustituidos`.
+
 ## Valores provisionales (puntos abiertos de CTR-002)
 
 Todos están en `config.py` o se cambian por variable de entorno, sin tocar el resto del código:
@@ -104,7 +95,7 @@ Todos están en `config.py` o se cambian por variable de entorno, sin tocar el r
 |---|---|---|
 | Prefijo de indexación | `passage: ` (CTR-002 §5.2; TEC-001 dice que bge-m3 no lo necesita) | `EMBEDDING_PREFIX` |
 | `tipo_documento` de MAN, OPE, PRC, DIA, ADV, SEG, HIS, ESQ y DIC | `manual`, `operacion`, `procedimiento`, `diagnostico`, `testigos`, `seguridad`, `caso_servicio`, `esquema`, `diccionario` | `config.TIPO_DOCUMENTO` |
-| `componente` | Código `CMP-xx` de la sección o, si el texto solo cita uno, ese; si no, `null` | `metadatos.componente` |
+| `componente` | Nombre del circuito que usa Agentes (`motor`, `bateria`, `electronica_potencia`…), sacado del `CMP-xx` de la sección o de los que cita el texto si son todos del mismo circuito; si no, `sistema`. Los códigos `CMP-xx` quedan en `ids_referenciados` | `metadatos.componente`, `config.COMPONENTE_CMP` |
 | `vigente_para` | `PRC-003 v1.0` sigue vigente para V1.0 | `config.VIGENTE_PARA` |
 | Documentos sin versión o fecha (BOL, DIC, HIS, CAT, DTC) | Versión `1.0`; `fecha_revision` = `null`. Se anota en el informe | `inventario.py` |
 | Tamaño máximo | 500 tokens | `MAX_TOKENS_CHUNK` |

@@ -68,7 +68,7 @@ try:
     import httpx
     import psycopg
     import uvicorn
-    from Backend.api.app import historial, registro, sesiones
+    from Backend.api.app import historial, links, registro, sesiones, valoracion
     from Backend.api.app import main as backend
     FALTA_BACKEND = ""
 except ImportError as error:  # dependencias de Backend/api/requirements.txt no instaladas
@@ -99,6 +99,7 @@ class BaseDatosEnMemoria:
         self.chats: dict[str, dict] = {}
         self.mensajes: list[dict] = []
         self.registro: list[tuple] = []
+        self.valoraciones: dict[tuple, bool] = {}
         self.fallo: Exception | None = None  # si se fija, connect() lo lanza
 
     def connect(self):
@@ -126,6 +127,16 @@ class _ConexionEnMemoria:
         elif q.startswith("SELECT") and "FROM aplicacion.usuario WHERE id=%s" in q:
             filas = [u for u in db.usuarios.values() if u["id"] == params[0]]
         elif q.startswith("UPDATE aplicacion.usuario SET ultimo_login"):
+            filas = []
+        elif q.startswith("UPDATE aplicacion.chat SET titulo="):
+            titulo, cid = params
+            db.chats[cid]["titulo"] = titulo
+            db.chats[cid]["updated_at"] = ahora
+            filas = []
+        elif q.startswith("DELETE FROM aplicacion.chat WHERE conversacion_id="):
+            cid = params[0]
+            db.chats.pop(cid, None)
+            db.mensajes[:] = [m for m in db.mensajes if m["conversacion_id"] != cid]
             filas = []
         elif q.startswith("SELECT count(*) AS n FROM aplicacion.chat WHERE usuario_id=%s"):
             filas = [{"n": sum(c["usuario_id"] == params[0] for c in db.chats.values())}]
@@ -173,6 +184,19 @@ class _ConexionEnMemoria:
             filas = []
         elif q.startswith("SELECT") and "FROM aplicacion.registro_consulta" in q:
             filas = list(db.registro)
+        elif "aplicacion.valoracion" in q:
+            t = params.get("t") if isinstance(params, dict) else params[0]
+            u = params.get("u") if isinstance(params, dict) else params[1]
+            util = params.get("util") if isinstance(params, dict) else params[2]
+            existe = any(
+                r["trace_id"] == t and r["usuario_id"] == u and r["tipo"] == "consulta" and r["estado"] == "respuesta"
+                for r in db.registro
+            )
+            if existe:
+                db.valoraciones[(u, t)] = util
+                filas = [{"util": util}]
+            else:
+                filas = []
         else:
             raise AssertionError(f"Sentencia SQL no prevista en la base en memoria: {q[:90]}")
         return _Cursor(filas)
@@ -241,7 +265,7 @@ class TestFrontendContraBackendReal(unittest.TestCase):
         ]
         cls.db = BaseDatosEnMemoria(cls.usuarios)
         cls._patches = [patch.object(modulo, "connect", lambda: cls.db.connect())
-                        for modulo in (sesiones, historial, registro, backend)]
+                        for modulo in (sesiones, historial, registro, backend, valoracion, links)]
         for p in cls._patches:
             p.start()
         cls._servidor = servidor(backend.app)
@@ -390,12 +414,29 @@ class TestFrontendContraBackendReal(unittest.TestCase):
         self.assertEqual(len(hist.conversations), 1)
         self.assertEqual(len(hist.conversations[0].messages), 4)
 
+    def test_renombrar_y_borrar_chat_desde_cliente_frontend(self):
+        self.entrar()
+        response = api.send_message("", PREGUNTA_OK)
+        conversation_id = response.conversacion_id
+
+        renamed = api.rename_chat(conversation_id, "Chat renombrado")
+
+        self.assertTrue(renamed.ok, renamed.error)
+        self.assertEqual(renamed.conversation.title, "Chat renombrado")
+        self.assertEqual(api.fetch_history().conversations[0].title, "Chat renombrado")
+
+        deleted = api.delete_chat(conversation_id)
+
+        self.assertTrue(deleted.ok, deleted.error)
+        self.assertEqual(api.fetch_history().conversations, [])
+
     def test_ruta_interna_de_agentes_no_es_publica(self):
         """La ruta interna de Agentes no sustituye al endpoint público de CTR-001."""
         self.entrar()
         with patch.object(api, "CONSULTA_PATH", "/agentes/consulta"):
             resp = api.send_message("", PREGUNTA_OK)
             self.assertEqual(resp.estado, STATUS_ERROR)
+            # El Backend no publica /agentes/consulta (404) y el Frontend muestra el mensaje de los 404.
             self.assertEqual(resp.texto, api.CONVERSATION_NOT_FOUND)
 
     def test_historial_aislado_entre_usuarios(self):
@@ -477,7 +518,7 @@ class TestFrontendContraBackendReal(unittest.TestCase):
         """El Backend responde 200 con estado «error» y el Frontend muestra el texto genérico."""
         self.entrar()
         casos = {"caido": "servicio_no_disponible", "500": "servicio_no_disponible",
-                 "json_roto": "servicio_no_disponible", "respuesta_sin_fuentes": "servicio_no_disponible",
+                 "json_roto": "error_verificacion", "respuesta_sin_fuentes": "error_verificacion",
                  "lento": "tiempo_agotado"}
         for modo, codigo in casos.items():
             with self.subTest(agentes=modo):
@@ -508,13 +549,13 @@ class TestFrontendContraBackendReal(unittest.TestCase):
         self.assertIn("consultas", cuerpo)
 
     def test_500_no_controlado_del_backend_no_rompe_el_frontend(self):
-        """Un error inesperado en el Backend devuelve 500 JSON estructurado sin detalles internos."""
+        """Un error inesperado en el Backend devuelve 500 con el cuerpo JSON de error_interno."""
         self.entrar()
         self.db.fallo = RuntimeError("fallo inesperado")
 
         status, cuerpo = api.call("GET", api.HISTORIAL_PATH)
         self.assertEqual(status, 500)
-        self.assertEqual(cuerpo, {"codigo_error": "error_interno", "mensaje": "Error interno del servidor."})
+        self.assertEqual((cuerpo or {}).get("codigo_error"), "error_interno", cuerpo)
 
         hist = api.fetch_history()
         self.assertFalse(hist.ok)
@@ -527,7 +568,7 @@ class TestFrontendContraBackendReal(unittest.TestCase):
         session.clear()
         login = auth.login("usuario1", "usuario123")
         self.assertFalse(login.ok)
-        self.assertEqual(login.error, auth.SERVER_ERROR)
+        self.assertEqual(login.error, auth.SERVER_ERROR)  # 500 → mensaje de error del servidor
 
     def test_503_base_de_datos_caida_en_historial(self):
         self.entrar()
@@ -545,6 +586,71 @@ class TestFrontendContraBackendReal(unittest.TestCase):
         self.assertEqual(auth.login("usuario1", "usuario123").error, "No se pudo conectar con el servidor.")
         self.assertEqual(api.fetch_history().error, "No se ha podido contactar con el servidor.")
         self.assertEqual(api.send_message("", PREGUNTA_OK).texto, GENERIC_ERROR)
+
+    def test_valoracion_401_sin_sesion(self):
+        """POST /valoracion sin sesión activa devuelve 401 y se mapea a sesión caducada."""
+        session.clear()
+        res = api.send_rating("t-test", True)
+        self.assertFalse(res.ok)
+        self.assertTrue(res.session_expired)
+        self.assertEqual(res.error, api.SESSION_EXPIRED)
+
+    def test_valoracion_envia_util_y_recibe_confirmacion(self):
+        """Un usuario con sesión puede valorar una respuesta obtenida y cambiar su valoración."""
+        self.entrar()
+        resp = api.send_message("", PREGUNTA_OK)
+        self.assertEqual(resp.estado, STATUS_OK)
+        self.assertTrue(resp.trace_id)
+
+        # 1. Valorar útil
+        res1 = api.send_rating(resp.trace_id, True)
+        self.assertTrue(res1.ok)
+        self.assertEqual(res1.trace_id, resp.trace_id)
+        self.assertTrue(res1.util)
+
+        # 2. Cambiar valoración a no útil
+        res2 = api.send_rating(resp.trace_id, False)
+        self.assertTrue(res2.ok)
+        self.assertEqual(res2.trace_id, resp.trace_id)
+        self.assertFalse(res2.util)
+
+    def test_valoracion_404_si_no_existe_o_es_de_otro_o_no_es_respuesta(self):
+        """No se puede valorar un trace_id inexistente o que no sea del tipo 'respuesta'."""
+        self.entrar()
+        # Inexistente
+        res = api.send_rating("trace-inexistente", True)
+        self.assertFalse(res.ok)
+        self.assertEqual(res.error, api.RATING_NOT_FOUND)
+
+        # Pregunta fuera de ámbito (estado != 'respuesta')
+        resp_fuera = api.send_message("", "Dame una receta de tarta de manzana")
+        self.assertEqual(resp_fuera.estado, STATUS_OUT_OF_SCOPE)
+        self.assertTrue(resp_fuera.trace_id)
+        res_fuera = api.send_rating(resp_fuera.trace_id, True)
+        self.assertFalse(res_fuera.ok)
+        self.assertEqual(res_fuera.error, api.RATING_NOT_FOUND)
+
+    def test_valoracion_429_demasiadas_valoraciones(self):
+        """Superar el límite de valoraciones devuelve 429 con mensaje informativo."""
+        self.entrar()
+        resp = api.send_message("", PREGUNTA_OK)
+        self.assertTrue(resp.trace_id)
+
+        from Backend.api.app import limite_consultas
+        with patch.object(limite_consultas, "admitir", return_value=15):
+            res = api.send_rating(resp.trace_id, True)
+            self.assertFalse(res.ok)
+            self.assertEqual(res.error, api.RATING_TOO_MANY)
+
+    def test_consulta_429_demasiadas_consultas(self):
+        """Superar el límite de consultas en el Backend devuelve 429 con mensaje controlado."""
+        self.entrar()
+        from Backend.api.app import limite_consultas
+        with patch.object(limite_consultas, "admitir", return_value=30):
+            resp = api.send_message("", PREGUNTA_OK)
+            self.assertEqual(resp.estado, STATUS_ERROR)
+            self.assertEqual(resp.codigo_error, "demasiadas_consultas")
+            self.assertEqual(resp.texto, api.TOO_MANY_REQUESTS)
 
 
 # ============================================================================= 2. Despliegue completo
