@@ -44,3 +44,4 @@ coverage.xml
 /revision_integracion_pr8_pr9.zip
 dist/
 *.sif
+.arsoft-*.source-fingerprint

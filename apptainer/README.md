@@ -10,7 +10,7 @@ El comando único se ejecuta desde la raíz del repositorio, dentro de Ubuntu/WS
 bash apptainer/start-all.sh
 ~~~
 
-En el primer uso genera ~/.config/arsoft/local.env y agentes.env con permisos privados, construye las imágenes SIF que falten y arranca PostgreSQL con pgvector, Backend y Agentes. Después comprueba login e historial y abre el Frontend conectado al Backend. Cierra la ventana o pulsa Ctrl+C: el comando detiene las instancias que él mismo inició y conserva la base de datos, las imágenes y las cachés de modelos.
+En el primer uso genera ~/.config/arsoft/local.env y agentes.env con permisos privados, construye las imágenes SIF que falten y arranca PostgreSQL con pgvector, Backend y Agentes. Las huellas de contenido en `~/arsoft-images` permiten reutilizar las SIF sin depender de las fechas del repositorio; solo se reconstruyen si faltan o cambia su contenido fuente. Las SIF existentes se comparan por fecha una sola vez para registrar su huella o reconstruirlas si parecen desactualizadas. Después comprueba login e historial y abre el Frontend conectado al Backend. Cierra la ventana o pulsa Ctrl+C: el comando detiene las instancias que él mismo inició y conserva la base de datos, las imágenes y las cachés de modelos.
 
 La ingesta es un proceso puntual. De forma automática indexa PDF nuevos en data/manuales; puedes indicar otra ruta al lanzar el mismo comando:
 

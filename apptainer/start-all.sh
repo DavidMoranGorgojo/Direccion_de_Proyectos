@@ -3,6 +3,7 @@
 set -eo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
+source "$HERE/image-fingerprint.sh"
 CONFIG_DIR="$(printenv ARSOFT_CONFIG_DIR || true)"
 [[ -n "$CONFIG_DIR" ]] || CONFIG_DIR="$HOME/.config/arsoft"
 ENV_FILE="$(printenv ARSOFT_LOCAL_ENV || true)"
@@ -34,36 +35,24 @@ set_env_value() {
   fi
 }
 has_instance() { grep -Eq "^$1[[:space:]]" <<< "$2"; }
-source_newer() {
-  image="$1"
-  source_path="$2"
-  if [[ -f "$source_path" ]]; then
-    [[ "$source_path" -nt "$image" ]]
-  elif [[ -d "$source_path" ]]; then
-    find "$source_path" -type f -newer "$image" -print -quit | grep -q .
-  else
+needs_rebuild() {
+  local name="$1"
+  local image="$IMAGES/$name.sif"
+  local fingerprint_file="$IMAGES/.arsoft-$name.source-fingerprint"
+  local current_fingerprint
+  local recorded_fingerprint
+  [[ -f "$image" ]] || return 0
+  if [[ ! -f "$fingerprint_file" ]]; then
+    # Migración de SIF anteriores: usa fechas una sola vez; si parecen actuales,
+    # registra su huella para que los siguientes arranques comparen contenido.
+    if image_source_mtime_newer_than "$name" "$image"; then return 0; fi
+    current_fingerprint="$(image_source_fingerprint "$name")"
+    printf '%s\n' "$current_fingerprint" > "$fingerprint_file" || return 0
     return 1
   fi
-}
-needs_rebuild() {
-  name="$1"
-  image="$IMAGES/$name.sif"
-  [[ -f "$image" ]] || return 0
-  case "$name" in
-    postgres) def="$ROOT/Backend/apptainer/postgres.def" ;;
-    backend) def="$ROOT/Backend/apptainer/backend.def" ;;
-    ingesta) def="$ROOT/Backend/apptainer/ingesta.def" ;;
-    agentes) def="$ROOT/Agents/apptainer/agentes.def" ;;
-    frontend) def="$ROOT/Frontend/apptainer/frontend.def" ;;
-  esac
-  source_newer "$image" "$def" && return 0
-  case "$name" in
-    postgres) source_newer "$image" "$ROOT/Backend/db/init" ;;
-    backend) source_newer "$image" "$ROOT/Backend/api" || source_newer "$image" "$ROOT/shared/arsoft_http.py" ;;
-    ingesta) source_newer "$image" "$ROOT/Backend/ingesta" || source_newer "$image" "$ROOT/Backend/db/init/01_conocimiento.sql" ;;
-    agentes) source_newer "$image" "$ROOT/Agents" || source_newer "$image" "$ROOT/shared/arsoft_http.py" ;;
-    frontend) source_newer "$image" "$ROOT/Frontend" ;;
-  esac
+  current_fingerprint="$(image_source_fingerprint "$name")"
+  IFS= read -r recorded_fingerprint < "$fingerprint_file" || return 0
+  [[ "$current_fingerprint" != "$recorded_fingerprint" ]]
 }
 instance_list() { apptainer instance list 2>/dev/null || true; }
 
