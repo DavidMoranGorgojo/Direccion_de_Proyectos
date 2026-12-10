@@ -90,7 +90,8 @@ def llm_falso(agente, mensajes, *args, **kwargs):  # core.py pasa también model
     """LLM del Agente 1: genera la consulta (CTR-004) o redacta copiando la evidencia citada."""
     todo = "\n".join(m["content"] for m in mensajes)
     if "EVIDENCIA [" in todo:  # redacción: copia literal de la primera evidencia, con su cita
-        cid, texto = re.search(r"EVIDENCIA \[([^\]]+)\][^\n]*\n(.+)", todo).groups()
+        # El texto del fragmento va tras «Cita como [E1]», no tras la cabecera (que ocupa varias líneas).
+        cid, texto = re.search(r"EVIDENCIA \[([^\]]+)\].*?\nCita como \[E\d+\]\n([^\n]+)", todo, re.S).groups()
         return f"{texto.strip()} [{cid}]"
     pregunta = mensajes[-1]["content"]
     if "receta" in pregunta.lower():
