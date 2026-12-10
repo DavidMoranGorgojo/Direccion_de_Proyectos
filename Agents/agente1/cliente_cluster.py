@@ -289,6 +289,16 @@ def verificar_puerto_abierto(host: str = "127.0.0.1", puerto: int = 4000, timeou
 # CLIENTE LLM CLÚSTER LEGIO
 # =============================================================================
 
+# Los modelos de Legio razonan antes de contestar y ese razonamiento cuenta dentro de max_tokens:
+# con el ajuste por defecto «potente» agotaba los 512 tokens sin escribir nada. Medido en el
+# clúster (10-12-2026): «rapido» no admite desactivarlo (formato Harmony) pero sí reducirlo;
+# «potente» sin razonamiento pasa de 8,7 s sin respuesta a 0,7 s con respuesta.
+AJUSTES_POR_ROL = {
+    ROL_RAPIDO: {"reasoning_effort": "low"},
+    ROL_POTENTE: {"chat_template_kwargs": {"enable_thinking": False}},
+}
+
+
 class ClienteClusterLegio:
     """
     Cliente modular y resiliente para el servicio de LLMs del clúster Legio (GVIS).
@@ -442,6 +452,7 @@ class ClienteClusterLegio:
                     max_tokens=tokens_efectivos,
                     stream=False,
                     timeout=timeout_efectivo,
+                    extra_body=AJUSTES_POR_ROL.get(rol, {}),
                 )
             except Exception as exc:
                 raise self._traducir_excepcion(exc) from exc
@@ -491,6 +502,7 @@ class ClienteClusterLegio:
             "temperature": temperature,
             "max_tokens": max_tokens,
             "stream": False,
+            **AJUSTES_POR_ROL.get(rol, {}),
         }
         data_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
