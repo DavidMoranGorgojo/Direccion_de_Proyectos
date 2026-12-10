@@ -1,13 +1,14 @@
-# Contexto de trabajo: rama `mejoras-agentes` (10-12-2026)
+# Contexto de trabajo: rama `mejoras-agentes` y ramas de funcionalidades (10-12-2026)
 
 Documento de traspaso para continuar en una sesión nueva de Claude Code.
 
 ## 0. Antes de hacer nada
 
-- **Consulta el grafo de graphify** (`graphify-out/GRAPH_REPORT.md`, o `graphify query "..."`) para ver la arquitectura y las dependencias. Está actualizado a esta rama. Tras cambiar código: `graphify update .`
-- **Usa el conector de Google Drive** para leer especificaciones, contratos, diseño, seguimientos y cualquier otra información del proyecto (ids en el apartado 9). No des por supuesto un requisito sin comprobarlo allí.
+- **Consulta el grafo de graphify** (`graphify-out/GRAPH_REPORT.md`, o `graphify query "..."`). Tras cambiar código: `graphify update .`
+- **Usa el conector de Google Drive** para especificaciones, contratos, diseño y seguimientos (apartado 10). No des por supuesto un requisito sin comprobarlo.
 - Lee la memoria persistente (`MEMORY.md`).
 - Responder en español.
+- **Hay cambios sin commit en `Agents/`** (apartado 6). No los descartes.
 
 **Reglas:** no subir a GitHub, abrir PR, fusionar ni borrar ramas remotas sin que se pida. Integrar con merge, no rebase. Los PR del equipo van a la rama `fixes`. La clave de Legio no se pide en el chat: se escribe en la terminal. Los programas que no hayas arrancado tú (p. ej. los Docker `crixol`) no se paran: se le pide al usuario.
 
@@ -23,102 +24,142 @@ LLM: clúster Legio (alias «rapido» y «potente») por túnel SSH en localhost
 Ejecución: Apptainer en WSL Ubuntu-24.04 (la distro «Ubuntu» NO tiene Apptainer). GPU RTX 4070.
 ```
 
-**Objetivo pedido:** usar el clúster y que sea lo más preciso y fiable posible, sin alucinaciones, que redacte bien y tarde poco. Un compañero (Juan Miguel) había comentado que funcionaba pero no acertaba siempre y sugería depurar los agentes antes que la base de datos. Después se autorizó tocar la base de datos si mejora algo.
+**Objetivo pedido:** un RAG de verdad: que use el clúster, sea preciso y fiable, sin alucinaciones, redacte bien, tarde poco, **generalice a preguntas nuevas** (sin sobreajustar a las de prueba) y **siga una conversación** (seguimientos y cambios de tema).
 
 **Especificaciones relevantes:** Backend→Agentes 25 s (RF-BE-02) · 10 s por llamada LLM (RNF-REN-01) · búsqueda <1 s (RNF-PERF-01) · ≥80 % en 40 preguntas de control (RNF-CAL-01) · ≥90 % en preguntas trampa de versión (RNF-CAL-02) · cero alucinaciones. La instalación actual permite hasta 210 s.
 
-## 2. La rama
+## 2. Ramas
 
-Parte de `origin/main` (4f08f8c). **Nada subido a GitHub.** Incluye `fix/flujo-completo-agente2`, `fixes-bloque2` (PR #78), `fixes-bloque3` (PR #80) y los commits propios.
-**Sin integrar:** PR #79 (bloque 1, tenía 2 tests propios en rojo) y PR #76 (Backend).
+**Nada subido a GitHub.** `mejoras-agentes` parte de `origin/main` (4f08f8c) e incluye `fix/flujo-completo-agente2`, `fixes-bloque2` (PR #78), `fixes-bloque3` (PR #80) y los commits propios. **Sin integrar:** PR #79 (tenía 2 tests propios en rojo) y PR #76.
 
-## 3. Resultados (40 preguntas CJ-02; 36 evaluables)
+Cada funcionalidad está en su worktree, en `Escritorio\Direccion_de_Proyectos_worktrees\<nombre>`, partiendo de `3646829`:
 
-| Pasada | Bien | Contesta mal | Sin responder | Tiempo mediano |
+| Worktree | Rama | Commit | Qué hace |
+|---|---|---|---|
+| (repo principal) | `mejoras-agentes` | `3646829` + este README | Agente RAG |
+| `panel-metricas` | `feat/panel-metricas` | `4245427` | Panel solo admin: `GET /metricas` y ventana (estados, latencia mediana/p95, valoraciones, evolución, documentos citados, sin respuesta). **Imprescindible para Pablo** |
+| `criticidad` | `feat/criticidad` | `039c5c4` | Distintivo baja/media/alta/muy alta con acción. Determinista, en el Frontend, a partir de la pregunta (`docs/CRITICIDAD.md`) |
+| `incidencias` | `feat/incidencias` | `b730c48` | Escalado a un técnico + histórico. Tabla nueva `aplicacion.incidencia` |
+| `vehiculo-simulado` | `feat/vehiculo-simulado` | `73f489a` | Diagnosis HTM-xxxx y sensores simulados, 8 escenarios, envía el caso al chat |
+| `visor-fuentes` | `feat/visor-fuentes` | `b61c840` | PDF dentro de la app con frases subrayadas; `GET /documentos/{codigo}`; dependencia PyMuPDF |
+| `modo-guiado` | `feat/modo-guiado` | `521a697` | Procedimientos PRC paso a paso con texto literal y parte de intervención |
+
+**Plan de integración acordado** (unir por lo que comparten, sin tocar las seis ramas originales):
+- Diagnóstico: `criticidad` + `vehiculo-simulado` (el vehículo simulado puede mostrar la criticidad).
+- Documentos: `visor-fuentes` + `modo-guiado` (el modo guiado puede abrir el visor).
+- Gestión: `panel-metricas` + `incidencias` (el panel puede contar incidencias).
+
+Conflictos esperables: `Backend/api/app/main.py`, `Frontend/views/main_window.py`, `Frontend/main.py` (panel y modo guiado) y `Frontend/assets/style.qss`. Después, **un Haiku revisa** las tres ramas conjuntas y la del agente, y Claude verifica lo que señale.
+
+## 3. Estado de las pruebas
+
+Con base de datos real aislada (`arsoft_test`), batería completa por rama:
+
+| Rama | Pasan | Fallan |
+|---|---|---|
+| panel-metricas | 1469 | 4 (integración, ver abajo) |
+| incidencias | 1477 | 5 (4 de integración + micrófono, **ya arreglado después** en el arnés Qt) |
+| visor-fuentes | 1461 | 4 (integración) |
+| modo-guiado | 1473 | 4 (integración) |
+
+- **3 de los de `test_integracion_agentes.py` vienen de antes**: fallan igual en `a50f2a5` (antes de lo de hoy). Son `…agente2_real_recupera_de_pgvector…`, `…consulta_historial_y_registro…` y `…segundo_turno…`: acaban en `error_verificacion`. Estaban ocultos porque sin base de datos se saltan. **Pendiente de arreglar.**
+- `test_agentes_caido` pasa solo y falla en la batería completa (`tiempo_agotado` en vez de `servicio_no_disponible`). Causa sin comprobar.
+- Intermitentes: `test_ruta_interna_de_agentes_no_es_publica` y `test_limite_de_intentos_purga_y_tiene_tope` (pasan al repetirlos).
+- `criticidad` y `vehiculo-simulado`: solo pasados **sin** base de datos (1427+1 intermitente y 1419).
+- **Ninguna pantalla nueva se ha probado a mano** ni con las imágenes reconstruidas.
+
+## 4. Resultados del agente (CJ-02; 36 evaluables)
+
+| Pasada | Bien | Contesta mal | Sin responder | Mediana / máx. |
 |---|---|---|---|---|
-| Inicial | 8 | 6 | 22 | ~33 s en las que respondía |
-| v7 (índice sin sustituidos) | 34 | 0 | 2 | 7,6 s |
-| **v9 (última completa)** | **35** | **0** | 1 (028) | 7,7 s (máx. 16 s) |
+| Inicial | 8 | 6 | 22 | ~33 s |
+| v9 (sesión anterior) | 35 | 0 | 1 | 7,7 / 16 s |
+| v10 (`decf3b0`) | 36 | 0 | 0 | 6,8 / 9,6 s |
+| v11 (arreglo de listas) | 36 | 0 | 0 | 5,1 / 6,9 s |
+| **v13 (casi `3646829`)** | **35** | **0** | 1 (012) | 7,0 / 12,3 s |
 
-- v9 sale como 34 con el corrector de entonces; la 023 era un falso «mal» del corrector, ya arreglado.
-- **El último commit (`decf3b0`) NO está medido contra el clúster** (la base de datos y la API se pararon antes).
-- 16 preguntas nuevas, 8 sin respuesta o con premisa falsa: no inventó nada (pasadas antes de los últimos cambios).
-- Cautelas: se ajustó usando esas mismas 40 preguntas; la nota es de un corrector automático propio; hay algo de variación entre pasadas; no se puede garantizar cero alucinaciones.
-- No puntúan 033-035 (multiturno) ni 040 (índice caído).
+- v13 no incluye el último arreglo del commit («cuatro vías» en las respuestas «no indicado»).
+- Cautelas: las 40 se usaron para ajustar; el corrector es propio; hay variación entre pasadas; no se puede garantizar cero alucinaciones.
 
-## 4. Problemas encontrados y solucionados
+**Conversaciones nuevas** (`herramientas/generaliza.py`, escritas desde documentos poco usados, no desde CJ-02):
+- Grupo **DEV** (7 conversaciones): se puede mirar para corregir causas generales.
+- Grupo **RESERVADO** (6): solo puntúa. **Resultados guardados y sin abrir** (`generaliza-v12-reservado.log` antes de los arreglos, `generaliza-v13-reservado.log` después). No abrir sus respuestas para corregir.
+
+## 5. Cambios de esta sesión en el agente (commit `3646829`)
 
 | Problema | Causa | Solución |
 |---|---|---|
-| Errores y respuestas vacías; todo salía copiado | Los modelos gastaban los 512 tokens razonando | `rapido`: `reasoning_effort=low`; `potente`: `enable_thinking=false` |
-| Repreguntaba vehículo y motorización | Prompt del clasificador genérico | Reescrito para el HTM-240 |
-| El documento correcto no llegaba (18/36) | 3 fragmentos, umbral 0,45 y filtros duros por código/componente | 12 fragmentos, sin umbral, sin inferir esos filtros; con versión se suman boletines (31/36) |
-| «PRC-003 versión 1.0» filtraba por vehículo V1.0 | Versión de documento confundida con versión de vehículo | Si se nombra un documento no se filtra por versión |
-| Texto pegado presentado como respuesta verificada | Respaldo extractivo (1-2 útiles de 14) | Desactivado |
-| Rechazaba respuestas correctas | Verificador de reglas rígido; guiones tipográficos (`CMP‑02`) | Cifras, códigos y versiones exactos + un **juez LLM** frase a frase; normalización de guiones |
-| «No está fuera de plazo… ha superado el límite» | Sin razonamiento, decidía el sí/no antes de comparar | No empezar por «Sí»/«No»: dato primero, conclusión al final |
-| «¿Y eso cómo se arregla?» fallaba | El redactor solo recibía la última frase | Redactor y juez reciben la conversación previa |
-| Respuestas cortadas a 512 tokens | Cada frase repetía identificadores de cita larguísimos | Alias `[E1]`, `[E2]` (sin medir aún) |
-| El modelo rápido devolvía solo razonamiento | Reintentaba con el mismo | Reintento con `potente` (sin medir aún) |
-| El proceso de agentes moría al arrancar | Uso simultáneo de BGE-M3/reranker | Un candado: de uno en uno |
-| Agentes no arrancaba | f-string no válida en Python 3.11 (el del contenedor) | Corregido; probar siempre también en 3.11 |
-| Identificadores internos en pantalla | El Frontend mostraba los `chunk_id` | Citas `[1]`, `[2]` que remiten a la lista de fuentes |
-| No se veían pulgares ni emoji de usuario; micro mudo | Faltaban fuentes de emoji y audio en el contenedor | `frontend.def` y `run-frontend.sh` (**falta que se verifique en la app**) |
-| Lento | Todo en CPU | GPU en WSL (`--nv` + `/usr/lib/wsl`) |
-| Hugging Face cortado en la red de casa | ISP | Modelos bajados de ModelScope, `HF_HUB_OFFLINE=1` |
+| Respuestas con pasos numerados rechazadas al azar | «2.» se tomaba como cifra sin respaldo | Se quita la numeración antes de verificar |
+| Se perdía el contexto | El redactor veía 2 intercambios; respuestas cortadas a 600 caracteres | Ventana de **10 intercambios**, 1500 caracteres; un fallo de verificación conserva lo que dijo el técnico |
+| «No está indicado» salía como error | El verificador exigía una afirmación comprobada | Se responde como sin evidencia |
+| Preguntas legítimas «fuera de ámbito» (red CAN de la TCU) | Ámbito del clasificador incompleto | Descripción ampliada; ante la duda, busca |
+| Razonamiento del modelo en pantalla («We need INCOMPLETA») | Cualquier texto se trataba como repregunta | Solo se muestra una pregunta bien formada; si no, se busca |
+| Detener el vehículo no salía primero; casos HIS como norma | Prompt del redactor | Reglas añadidas |
 
-## 5. Base de datos
+## 6. Trabajo a medias: SIN COMMIT, sin medir y sin revisar
 
-- Auditada contra los PDF: los fragmentos son fieles, sin duplicados; lo que no está es el aviso legal.
-- Se indexaron los **documentos sustituidos** (`MNT-001 v1.0`, `PRC-003 v1.0`) con `--incluir-sustituidos`, marcados como obsoletos. Índice activo `v20261210-115512` (199 fragmentos); el anterior `v20261210-093906` (197) se conserva para volver atrás.
-- `start-all.sh` ya los incluye (cambia el comportamiento por defecto del equipo, que los excluía).
-- Se usa una base aislada en `~/arsoft-mejoras/state`.
-- BOL-005 y BOL-007 figuran solo como V2.0 (así lo dice su cabecera); la búsqueda lo compensa.
+Lo empezó un agente (Opus) que se paró. Ficheros: `Agents/agente1/core.py`, `Test/test_Agents/test_precision.py`, `Test/test_Agents/test_segunda_opinion_clasificador.py`. Los tests de agentes pasan (283).
 
-## 6. Cambios que conviene comentar con el equipo
+1. Si el modelo rápido quiere **repreguntar**, decide antes el potente (para «tengo tres testigos encendidos», que debería contestar que se detenga el vehículo).
+2. Si el **juez** rápido rechaza frases (o no da veredicto), las revisa el potente y solo se descarta lo que rechazan los dos (el rápido rechazaba conclusiones correctas como «Hay avería»).
 
-- El verificador ya no es solo determinista (REQ-AG1-04): hay un juez LLM.
-- Ya no se pide aclarar la versión antes de contestar: se dan los valores por versión y se pide confirmarla.
-- Se indexan los documentos sustituidos.
-- **CJ02-005 del banco de pruebas está mal:** espera 60.000 km; `MNT-001 v1.1` fija 30.000 km / 24 meses para el filtro CMP-24.
+**Antes de aceptarlo:** medir CJ-02, conversaciones y DEV, y comprobar que sigue rechazando afirmaciones falsas (el punto 2 afloja la verificación). Hay una medición parcial de 7 preguntas en `resultados/v14wip.json`. La copia `~/arsoft-mejoras/repo` contiene estos cambios.
+
+Siguen fallando en la última medición DEV: par de apriete (arreglado después, sin medir), tres testigos, algunos seguimientos que acaban en error de verificación («¿puedo seguir circulando?», «¿en qué modo se nota más?»), y «testigo de presión» salió una vez como «no indicado».
 
 ## 7. Falta por hacer (en orden)
 
-1. **Medir el commit `decf3b0`** (40 preguntas + conversaciones).
-2. Conversaciones que fallaban en v9: «¿Dónde está ubicado ese componente?» (error de modelo) y «Se calienta» → «El motor» → «¿Qué reviso?» (no se verifica y vuelve a repreguntar).
-3. CJ02-028 no supera la verificación.
-4. **Probar en la app** con `arrancar.sh` (reconstruye imágenes; no probado con estos cambios): pulgares, emoji de usuario, micrófono, citas numeradas.
-5. **Visor de fuentes** (decidido, sin spec ni plan): dentro de la app; documento entero con las frases usadas subrayadas y opción de saltar solo entre ellas; se abre desde la lista de fuentes; avisar si está sustituido. Propuesta no acordada en detalle: el Backend sirve los PDF y el Frontend los pinta con PyMuPDF, sin tocar la base de datos.
-6. Revisar tiempos frente a la especificación (25 s / 10 s) y ajustar los límites de 210 s.
-7. Valorar integrar PR #79 y volver a medir; después, decidir cómo subir la rama.
+1. Medir y decidir sobre el apartado 6.
+2. Integrar las ramas en las tres conjuntas, pasar los tests y la revisión con Haiku.
+3. Arreglar los 3 tests de integración que vienen de antes.
+4. **Probar en la app:** voz (ya existía, `Frontend/services/speech.py`), pulgares, emoji de usuario, citas numeradas y las seis pantallas nuevas. Ojo: `arrancar.sh` copia solo `mejoras-agentes`; para probar funcionalidades hay que ajustarlo a la rama conjunta.
+5. Puntuar el grupo reservado.
+6. Revisar tiempos frente a la especificación (25 s / 10 s) y ajustar los 210 s.
+7. Valorar PR #79 y decidir cómo subir.
+8. **Despliegue local / on-prem:** al final (el Agente 1 ya admite Ollama; falta medir la precisión).
+9. Descartadas o aparcadas: multilingüe (el verificador está en español) y reconocimiento de testigos por imagen (no se sabe si Legio tiene modelo con visión).
 
-## 8. Cómo ejecutar y medir
+## 8. Cambios y decisiones que comentar con el equipo
 
-**Arrancar la app** (túnel SSH a Legio abierto, contenedores `crixol` parados porque ocupan 5432/8000, y `desarrollo.sh` cerrado con Ctrl+C):
+- El verificador ya no es solo determinista (REQ-AG1-04): hay un juez LLM.
+- Ya no se pide aclarar la versión antes de contestar: se dan los valores por versión.
+- Se indexan los documentos sustituidos. Índice activo `v20261210-115512`; el anterior `v20261210-093906` se conserva.
+- **El corpus se contradice en la presión del circuito motor:** MAN-001 1,0-1,6 bar; CAT-001 (CMP-23) 1,4-2,0; DTC-001 activa código fuera de 0,6-1,8. El simulador usa MAN-001.
+- **CJ02-005 del banco está mal:** espera 60.000 km; `MNT-001 v1.1` fija 30.000 km / 24 meses.
+- Criticidad se calcula en el Frontend para no cambiar CTR-001; las tablas están copiadas de los documentos. Que no haya distintivo no significa que no sea urgente.
+- Incidencias: hoy el autor puede marcar la suya como resuelta; decidir si solo admin.
+- Endpoints nuevos (`/metricas`, `/incidencias`, `/documentos`, `/procedimientos`) sin contrato CTR.
+
+## 9. Cómo ejecutar y medir
+
+Al cerrar la sesión: base de datos y API paradas; túnel, VPN y `desarrollo.sh` los puede cerrar Pablo.
+
+**Arrancar la app** (VPN y túnel a Legio abiertos, contenedores `crixol` parados porque ocupan 5432/8000, `desarrollo.sh` cerrado):
 
 ```powershell
 wsl -d Ubuntu-24.04 -- bash /home/ruizm/arsoft-mejoras/arrancar.sh
 ```
 
-**Modo desarrollo** (recarga solo; lo lanza el usuario porque pide la clave): `~/arsoft-mejoras/desarrollo.sh`
+**Modo desarrollo** (lo lanza Pablo porque pide la clave; arranca también base de datos y API): `~/arsoft-mejoras/desarrollo.sh`
 
-**Medir** (con desarrollo en marcha): `~/arsoft-mejoras/herramientas/`
-- `medir.sh <nombre>`: copia la rama, carga modelos, pasa las 40 y corrige. Resultados en `~/arsoft-mejoras/resultados/`.
-- `todo.sh <nombre>`: lo anterior más las conversaciones (`conversacion.py`).
-- `robustez.py`: 16 preguntas nuevas y trampa · `trazar.sh 012,020`: borradores y veredictos · `vivo.sh`, `estado.sh`, `avisos.sh`: diagnóstico.
-- Corrector reutilizable en el repo: `Test/test_Models/medir_cj02.py`.
+**Medir** (con desarrollo en marcha), en `~/arsoft-mejoras/herramientas/`:
+- `medir.sh <nombre>` (40 preguntas) · `todo.sh <nombre>` (+ conversaciones). Resultados en `~/arsoft-mejoras/resultados/`.
+- `generaliza.sh dev|reservado <nombre>`.
+- Medir sin commit: sustituir en `medir.sh` la rama por el sha de `git stash create`.
+- `trazar.sh 012,020` (borradores y veredictos) · `casos_traza.py` · `robustez.py`.
+- Desde Git Bash: `MSYS_NO_PATHCONV=1 wsl …` y meter los comandos en un script (wsl expande las `$`).
 
-**Estado al cerrar la sesión:** la base de datos y la API se pararon a las 13:26 (apagado ordenado, no lo hizo ningún script de medición); los agentes de desarrollo seguían en marcha. `medir.sh` necesita ambas levantadas: relanzar `desarrollo.sh`.
-
-**Tests en Windows** (`QT_QPA_PLATFORM=offscreen`):
+**Tests en Windows** (desde la raíz de cada worktree, `QT_QPA_PLATFORM=offscreen`):
 
 ```bash
-$LOCALAPPDATA/arsoft-pruebas/venv/Scripts/python.exe -m pytest Test/test_Agents Test/test_Frontend Test/test_Backend Agents/Agent_2/tests/unit -q
-# y en 3.11 (el del contenedor), sin Frontend:
-$LOCALAPPDATA/arsoft-pruebas/venv311/Scripts/python.exe -m pytest Test/test_Agents Test/test_Backend Agents/Agent_2/tests/unit -q
+$LOCALAPPDATA/arsoft-pruebas/venv/Scripts/python.exe -m pytest Test/test_Agents Test/test_Frontend Test/test_Backend Agents/Agent_2/tests/unit -q -p no:cacheprovider
+# y en 3.11 (el del contenedor), sin Frontend, con venv311
 ```
 
-## 9. Documentos en Drive
+**Tests con base de datos** (con `arsoft-db` en marcha): `bash herramientas/crear-bd-test.sh` en WSL y desde Windows
+`python.exe \\wsl.localhost\Ubuntu-24.04\home\ruizm\arsoft-mejoras\herramientas\con_bd.py <rutas de tests>` (con el python del venv). Usa solo `arsoft_test`: los tests borran esquemas.
+
+## 10. Documentos en Drive
 
 Carpeta raíz `DIRECCION_PROYECTOS` (`1wrfpTnreeiyGN-tup6RWvt-Ib5ea6skl`): `0_DIRECCION`, `1_FRONTEND`, `2_AGENTES`, `3_BACKEND`, `4_DOCUMENTACION`, `Contratos` (`1zSoXTsJKSNbZdqsZmIiDgwUMuw2lyMbq`).
 
