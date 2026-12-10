@@ -45,7 +45,9 @@ BOLETINES_POR_CONSULTA = 3
 _RE_HABLA_DE_TESTIGOS = re.compile(r"\b(?:testigos?|chivatos?|pilotos?|TES-?\d+)\b", re.IGNORECASE)
 BUSQUEDA_CRITERIOS_PARADA = ("Testigos: acciones inmediatas recomendadas por nivel de urgencia, "
                              "cuándo detener el vehículo")
-_RE_DOCUMENTO = re.compile(r"\bHTM240-[A-Z]{3}-\d{3}\b", re.IGNORECASE)
+# También sin el prefijo («PRC-003 v1.0»): su número es la edición del documento, no la del vehículo.
+_RE_DOCUMENTO = re.compile(r"\b(?:HTM240-[A-Z]{3}|(?:PRC|MNT|BOL|CAT|MAN|OPE|DIA|DTC|ADV|SEG|HIS|ESQ|DIC))-\d{3}\b",
+                           re.IGNORECASE)
 
 
 def _recuperar(consulta: dict) -> dict:
