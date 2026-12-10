@@ -228,6 +228,7 @@ done
 
 before="$(instance_list)"
 if ! ARSOFT_LOCAL_ENV="$ENV_FILE" ARSOFT_IMAGES_DIR="$IMAGES" ARSOFT_STATE_DIR="$STATE" \
+     ARSOFT_MANUALES_DIR="$MANUALES" \
      ARSOFT_AGENT_TIMEOUT_SECONDS="$ARSOFT_AGENT_TIMEOUT_SECONDS" bash "$HERE/start-local.sh"; then
   after="$(instance_list)"
   if ! has_instance arsoft-db "$before" && has_instance arsoft-db "$after"; then OWN_DB=1; fi

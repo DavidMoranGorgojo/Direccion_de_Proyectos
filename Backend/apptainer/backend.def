@@ -12,6 +12,7 @@ From: python@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e
 
 %post
     python -m pip install --no-cache-dir -r /opt/arsoft/requirements.txt
+    mkdir -p /data/manuales   # PDF del corpus, montados en solo lectura al arrancar (visor de fuentes)
 
 %environment
     export PYTHONUNBUFFERED=1

@@ -77,6 +77,8 @@ QFrame#sourceCard:hover { border: 1px solid #0893fa; }
 QLabel#sourceDoc  { font-weight: 600; color: #cfd6e4; }
 QLabel#sourceMeta { color: #8a93a3; font-size: 12px; }
 QLabel#sourceObsolete { color: #f0c05a; font-size: 12px; font-weight: 600; }
+QPushButton#btnVerFuente { background: transparent; border: 1px solid #2a303b; border-radius: 8px; padding: 3px 10px; color: #cfd6e4; }
+QPushButton#btnVerFuente:hover { border: 1px solid #0893fa; background: #262c3a; }
 
 /* ---------- Viñeta de entrada ---------- */
 QFrame#inputWrapper { background: #171b25; }
