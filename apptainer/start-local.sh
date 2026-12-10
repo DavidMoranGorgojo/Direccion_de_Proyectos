@@ -9,6 +9,10 @@ STATE="${ARSOFT_STATE_DIR:-$HOME/arsoft-state}"
 [[ -f "$ENV_FILE" ]] || { echo "Falta $ENV_FILE. Copia .env.local.example y configura PostgreSQL." >&2; exit 2; }
 ARSOFT_AGENT_TIMEOUT_SECONDS="$(printenv ARSOFT_AGENT_TIMEOUT_SECONDS || true)"
 [[ -n "$ARSOFT_AGENT_TIMEOUT_SECONDS" ]] || ARSOFT_AGENT_TIMEOUT_SECONDS=25
+# Las variables opcionales del Backend solo se toman de local.env: se descartan las que vengan
+# exportadas del shell (p. ej. un FORWARDED_ALLOW_IPS=* heredado dejaría falsear la IP del cliente).
+unset ARSOFT_SESSION_MINUTES ARSOFT_CONSULTAS_POR_MINUTO ARSOFT_VALORACIONES_POR_MINUTO \
+      BUSQUEDA_K_MAX FORWARDED_ALLOW_IPS
 source <(sed 's/\r$//' "$ENV_FILE")
 [[ -n "$ARSOFT_AGENT_TIMEOUT_SECONDS" ]] || ARSOFT_AGENT_TIMEOUT_SECONDS=25
 source "$HERE/database-url.sh"
