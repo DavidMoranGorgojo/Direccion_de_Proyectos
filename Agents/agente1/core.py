@@ -1706,6 +1706,9 @@ def _juzgar(pregunta: str, afirmaciones: list, evidencias: list, agente: "Agente
         return None
 
 
+_RE_CITA_DE_FRAGMENTO = re.compile(r"\s*\[[^\[\]]*@[^\[\]]*\]")
+
+
 def _conversacion_previa(agente: "Agente1") -> tuple:
     """(bloque para el modelo, lo que dijo el técnico) de los dos últimos intercambios."""
     historial = [m for m in (getattr(agente, "historial", None) or [])[-4:] if isinstance(m, dict)]
@@ -1713,8 +1716,8 @@ def _conversacion_previa(agente: "Agente1") -> tuple:
         return "", ""
     nombres = {"user": "Técnico", "assistant": "Asistente"}
     # Sin los identificadores de cita: el redactor no debe copiar fragmentos de turnos anteriores.
-    bloque = "\n".join(f"{nombres.get(m.get('role'), 'Técnico')}: "
-                       f"{re.sub(r'\s*\[[^\[\]]*@[^\[\]]*\]', '', str(m.get('content', '')))}" for m in historial)
+    bloque = "\n".join(f"{nombres.get(m.get('role'), 'Técnico')}: {_RE_CITA_DE_FRAGMENTO.sub('', str(m.get('content', '')))}"
+                       for m in historial)
     del_tecnico = " ".join(str(m.get("content", "")) for m in historial if m.get("role") == "user")
     return ("CONVERSACIÓN PREVIA (solo para entender la consulta, no es evidencia; ignórala si la "
             f"consulta no depende de ella):\n{bloque}\n\n"), del_tecnico
