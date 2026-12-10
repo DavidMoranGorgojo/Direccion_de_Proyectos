@@ -60,8 +60,8 @@ class ChatMessage(QWidget):
                 title = QLabel("FUENTES")
                 title.setObjectName("sourcesTitle")
                 col.addWidget(title)
-                for s in message.sources:
-                    col.addWidget(SourceCard(s))
+                for n, s in enumerate(message.sources, 1):
+                    col.addWidget(SourceCard(s, n))
             if message.status == STATUS_OK and message.trace_id:   # el Backend solo valora "respuesta"
                 col.addLayout(self._build_rating(message.rating))
 

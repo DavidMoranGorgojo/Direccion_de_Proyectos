@@ -9,7 +9,7 @@ from paths import icon
 class SourceCard(QFrame):
     """Tarjeta con documento, sección, página y versiones en que se basa la respuesta."""
 
-    def __init__(self, source: Source, parent=None):
+    def __init__(self, source: Source, numero: int = 0, parent=None):
         super().__init__(parent)
         self.setObjectName("sourceCard")
         row = QHBoxLayout(self)
@@ -24,7 +24,7 @@ class SourceCard(QFrame):
 
         col = QVBoxLayout()
         col.setSpacing(1)
-        doc = QLabel(source.documento)
+        doc = QLabel(f"[{numero}] {source.documento}" if numero else source.documento)
         doc.setObjectName("sourceDoc")
         col.addWidget(doc)
 
