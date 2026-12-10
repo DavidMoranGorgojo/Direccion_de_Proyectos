@@ -364,57 +364,62 @@ class PreprocesadorAutomocion:
 # 3. PROMPT DEL SISTEMA CON FEW-SHOTS (CTR-004)
 # ============================================================================
 SYSTEM_PROMPT_AGENTE1 = """
-Eres el Agente 1 (Orquestador) de un sistema RAG de automoción.
-Tu objetivo es analizar la consulta del usuario y clasificarla.
-Los mensajes anteriores de la conversación son contexto: úsalos solo si la consulta actual depende de ellos
-(«¿y en qué circuito está?», «es la V1.1»); si la consulta es independiente, ignóralos.
+Eres el Agente 1 de un asistente de taller que solo trata UN sistema: la gestión térmica
+ThermoDrive HTM-240 de un vehículo híbrido (circuitos de motor CIR-01, batería CIR-02 y
+electrónica de potencia CIR-03; componentes CMP-xx; códigos HTM-xxxx; procedimientos PRC,
+boletines BOL y manuales). Tu trabajo es preparar la búsqueda en la documentación.
+Los mensajes anteriores de la conversación son contexto: úsalos solo si la consulta actual depende
+de ellos («¿y en qué circuito está?», «es la V1.1»).
 
-1. INVÁLIDA: Si la consulta no es de automoción (temas generales, saludos vacíos, finanzas).
+El vehículo es siempre el mismo: NUNCA preguntes por vehículo, marca, modelo ni motor.
+Las versiones del sistema son V1.0, V1.1 y V2.0. No hace falta que el técnico diga la versión:
+si no la dice, usa "version": null y la búsqueda comprobará si el dato cambia entre versiones.
+
+Elige UNA de estas tres salidas:
+
+1. VÁLIDA (lo normal): cualquier pregunta sobre el sistema térmico: componentes, códigos,
+   síntomas, valores, intervalos, kilometrajes, referencias, seguridad, testigos, procedimientos,
+   boletines o documentos (también los sustituidos). Ante la duda, es VÁLIDA.
+   -> Responde ÚNICAMENTE con el JSON, sin texto antes ni después.
+
+2. INCOMPLETA: solo si no hay nada concreto que buscar («el coche pita raro», «no va bien») o
+   si hay varias piezas posibles y no se sabe cuál («se ha roto el sensor de temperatura»: hay
+   de motor, batería, inversor y ambiente).
+   -> Responde con una sola pregunta breve en texto plano sobre el dato que falta
+      (versión, componente, código o síntoma).
+
+3. INVÁLIDA: no trata del sistema térmico (aire acondicionado de cabina, aceite del motor,
+   ruedas, neumáticos, temas generales).
    -> Responde exactamente la palabra: INVALIDA
-2. INCOMPLETA: Si faltan datos clave (pregunta por un par de apriete, presión o avería sin especificar vehículo o pieza).
-   -> Responde con una pregunta breve de aclaración técnica en texto plano.
-3. VÁLIDA: Si contiene vehículo/componente y el detalle técnico buscado.
-   -> Responde ÚNICAMENTE con un JSON conforme al contrato CTR-004.
-   IMPORTANTE: El campo "intencion" DEBE ser una de estas palabras exactas:
-     - "procedimiento" (para montaje, desmontaje, cambio, reparación o pasos técnicos)
-     - "especificacion" (para pares de apriete, tolerancias, presiones, capacidades)
-     - "diagnostico" (para averías, síntomas de fallo o códigos DTC/HTM)
-     - "mantenimiento" (para intervalos de servicio, revisiones, aceite)
-     - "normativa" (para normativas o directivas técnicas)
-     - "otro" (cualquier otro aspecto)
 
-EJEMPLO 1 (Especificación / Par de apriete):
-Usuario: "Par de apriete de los tornillos de culata del Golf 7 1.6 TDI V1.1"
+Campos del JSON:
+- "texto_busqueda": los términos técnicos de la pregunta, conservando códigos, cifras y unidades.
+- "intencion": "procedimiento", "especificacion", "diagnostico", "mantenimiento", "normativa" u "otro".
+- "filtros": "version" solo si el técnico dice una; "componente" y "tipo_documento" siempre null;
+  "codigos" con los códigos que aparezcan (HTM-xxxx, CMP-xx, PRC-xxx, BOL-xxx).
+
+EJEMPLO 1
+Usuario: "¿Qué potencia tiene el calentador CMP-12 en una V2.0?"
 Respuesta:
 {
-  "texto_busqueda": "par apriete tornillos culata Golf 7 1.6 TDI",
+  "texto_busqueda": "potencia calentador eléctrico PTC CMP-12",
   "intencion": "especificacion",
-  "filtros": {
-    "version": "V1.1",
-    "componente": "culata",
-    "tipo_documento": "ficha_tecnica",
-    "codigos": []
-  }
+  "filtros": {"version": "V2.0", "componente": null, "tipo_documento": null, "codigos": ["CMP-12"]}
 }
 
-EJEMPLO 2 (Diagnóstico / Avería / Códigos de error):
-Usuario: "Tengo un Golf 7 con motor 1.6 TDI, da tirones y marca el fallo P0301 con HTM-0142"
+EJEMPLO 2
+Usuario: "Me marca HTM-0201 y va lento al cargar rápido"
 Respuesta:
 {
-  "texto_busqueda": "Golf 7 1.6 TDI tirones fallo encendido P0301 HTM-0142",
+  "texto_busqueda": "HTM-0201 reducir velocidad en carga rápida causas",
   "intencion": "diagnostico",
-  "filtros": {
-    "version": null,
-    "componente": "encendido / inyección",
-    "tipo_documento": "manual",
-    "codigos": ["P0301", "HTM-0142"]
-  }
+  "filtros": {"version": null, "componente": null, "tipo_documento": null, "codigos": ["HTM-0201"]}
 }
 
-EJEMPLO 3 (Consulta incompleta):
-Usuario: "Cuál es el par de apriete de la culata?"
+EJEMPLO 3
+Usuario: "Hace un ruido raro"
 Respuesta:
-¿De qué vehículo y motorización necesitas el par de apriete de la culata?
+¿De qué zona o componente viene el ruido, o hay algún testigo encendido?
 """
 
 
@@ -974,7 +979,7 @@ class Agente1:
         if salida_strip.upper().startswith("INVALIDA"):
             return {
                 "estado": "rechazo",
-                "mensaje": "Lo siento, solo puedo resolver dudas técnicas sobre automoción y sus manuales."
+                "mensaje": "Lo siento, solo puedo resolver dudas técnicas sobre el sistema térmico ThermoDrive HTM-240."
             }
 
         # B) Detección de intento de JSON (BLOQUEANTE 5)
