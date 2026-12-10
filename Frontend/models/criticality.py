@@ -219,9 +219,14 @@ def clasificar(pregunta: str) -> Criticidad | None:
     if not hallados:
         return None
     nivel = max(n for n, _ in hallados)
-    if nivel < MUY_ALTA and (codigo_sin_dato or testigo_dudoso):
+    # Único dato que falta: el color de TES-01. Un nivel alto documentado no se oculta; se avisa.
+    solo_falta_color = (testigo_dudoso and not testigos and nivel >= ALTA
+                        and re.search(r"\btes[\s-]*0?1\b|temperatura\s+(?:de\s+|del\s+)?(?:el\s+)?motor", texto))
+    if nivel < MUY_ALTA and (codigo_sin_dato or (testigo_dudoso and not solo_falta_color)):
         return None                       # lo que no se conoce podría ser más grave
     accion = ACCIONES[nivel]
+    if solo_falta_color and nivel < MUY_ALTA:
+        accion += " Comprueba el color de TES-01: si está en rojo la criticidad es muy alta y hay que detener el vehículo."
     if any("TES-05" in motivo for _, motivo in testigos) or any(c == "0207" for _, _, c in codigos):
         accion += _ALTA_TENSION
     propias = [f"HTM-{c}: {INSTRUCCIONES_DTC[c]}." for _, _, c in codigos if c in INSTRUCCIONES_DTC]

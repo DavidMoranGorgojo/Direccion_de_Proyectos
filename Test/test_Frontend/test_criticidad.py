@@ -108,6 +108,13 @@ class Testigos(unittest.TestCase):
         self.assertIsNone(nivel("Tengo TES-03 y otro testigo encendido"))
         self.assertEqual(nivel("Tengo TES-05 y otro testigo encendido"), MUY_ALTA)
 
+    def test_tes01_sin_color_no_oculta_un_nivel_alto_documentado(self):
+        c = clasificar("Códigos HTM-0105 y HTM-0101. Testigos: TES-01 (Temperatura de motor)")
+        self.assertEqual(c.nivel, ALTA)
+        self.assertIn("TES-01", c.accion)
+        self.assertIn("rojo", c.accion)
+        self.assertIsNone(nivel("HTM-0503 y el testigo TES-01 encendido"))   # nivel bajo: no se asegura nada
+
     def test_luz_roja_parpadeando_sin_identificar(self):
         self.assertEqual(nivel("Hay una luz roja parpadeando, ¿qué hago?"), MUY_ALTA)   # DIC-001
 
