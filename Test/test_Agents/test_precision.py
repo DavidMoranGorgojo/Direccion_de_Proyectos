@@ -156,5 +156,43 @@ class Despliegue(unittest.TestCase):
         self.assertEqual(core.FRAGMENTOS_POR_CONSULTA, 12)
 
 
+class RechazosDeRespuestasCorrectas(unittest.TestCase):
+    responder = VerificadorConJuez.responder
+
+    """Observadas con el clúster: respuestas correctas que se descartaban."""
+
+    CITA = "[HTM240-BOL-002@1.0_a]"
+    EVIDENCIA = ("HTM240-BOL-002@1.0_a", "El rango nominal es de 3-5 A a 12V.", "HTM240-BOL-002")
+
+    def test_rango_escrito_con_guion_tipografico(self):
+        res, _ = self.responder([f"El rango de la bomba CMP‑02 es de 3‑5 A {self.CITA}."], [APROBADO],
+                                [ev(self.EVIDENCIA[0], "La bomba CMP-02 tiene un rango de 3-5 A.", self.EVIDENCIA[2])])
+        self.assertEqual(res["estado"], "respuesta")
+
+    def test_pedir_un_dato_al_tecnico_no_necesita_cita(self):
+        res, _ = self.responder(
+            [f"El rango es de 3-5 A {self.CITA}. Confirme la versión del vehículo para aplicar el rango."],
+            [APROBADO], [ev(*self.EVIDENCIA)])
+        self.assertEqual(res["estado"], "respuesta")
+
+    def test_una_peticion_con_datos_sin_cita_se_rechaza(self):
+        texto = f"El rango es de 3-5 A {self.CITA}. Indique si la presión supera 90 bar."
+        res, _ = self.responder([texto, texto], [APROBADO, APROBADO], [ev(*self.EVIDENCIA)])
+        self.assertEqual(res["estado"], "error_verificacion")
+
+
+class AvisoDeSustituido(unittest.TestCase):
+    responder = VerificadorConJuez.responder
+
+    def test_citar_documentacion_sustituida_se_avisa(self):
+        vieja = ev("HTM240-MNT-001@1.0_a", "El refrigerante se cambia cada 80.000 km.", "HTM240-MNT-001")
+        vieja["estado_documento"] = "sustituido"
+        res, _ = self.responder(["La versión sustituida indicaba 80.000 km [HTM240-MNT-001@1.0_a]."],
+                                [APROBADO], [vieja, ev()])
+        self.assertTrue(res["texto"].startswith("AVISO"))
+        res, _ = self.responder(["Fallo del sensor CMP-18 [HTM240-DTC-001@1.0_a]."], [APROBADO], [vieja, ev()])
+        self.assertFalse(res["texto"].startswith("AVISO"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -28,7 +28,9 @@ CRITERIOS = {
     "002": (SI, [r"85\s*(-|a|y)\s*98", r"1(\.0)?\s*(-|a|y)\s*1\.6"], []),
     "003": (SI, [r"valvula", r"(cuatro|4) vias"], []),
     "004": (SI, [r"humo|quemado", r"tes-05", r"fuga"], []),
-    "005": (SI, [r"60000|48 meses"], []),
+    # El banco espera 60.000 km (es el dato del refrigerante); MNT-001 v1.1 fija para el filtro
+    # CMP-24 30.000 km o 24 meses.
+    "005": (SI, [r"30000|24 meses"], []),
     "006": (SI, [r"cmp-02|bomba (electrica )?auxiliar", r"caudal|sin respuesta|no responde|bomba"], []),
     "007": (SI, [r"nivel", r"ventilador", r"termostato"], []),
     "008": (SI, [r"compartid|comun|mismo radiador|ambos", r"bateria|cir-02"], []),

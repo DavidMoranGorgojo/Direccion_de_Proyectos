@@ -1383,8 +1383,9 @@ REGLAS DE CERO ALUCINACIÓN:
    condiciones (p. ej. «solo en frío»).
 8. No añadas nada que no figure en las evidencias. Si falta uno de los datos pedidos, escribe
    «no indicado en la documentación».
-9. Si ninguna evidencia contesta a la consulta, responde exactamente SIN_DATOS.
-10. Sé breve. Incluye las precauciones de seguridad que apliquen. No escribas una sección de
+9. La cita es la del fragmento donde está escrito el dato, no otra del mismo documento.
+10. Si ninguna evidencia contesta a la consulta, responde exactamente SIN_DATOS.
+11. Sé breve. Incluye las precauciones de seguridad que apliquen. No escribas una sección de
     fuentes: el sistema las muestra aparte.
 """
 
@@ -1397,6 +1398,8 @@ las conclusiones directas (comparar una medida del técnico con un rango, aplica
 o una corrección de un boletín).
 No está respaldada si cambia cifras, unidades, versiones, componentes, negaciones o
 condiciones, si dice lo contrario que el fragmento o si añade algo que el fragmento no dice.
+Las afirmaciones son frases seguidas de una misma respuesta: léelas en orden, porque una
+conclusión («por lo tanto…», «en ese caso…») se apoya en las anteriores.
 Los datos que aporta el técnico en la consulta describen su caso; no prueban nada sobre la
 documentación. Ante la duda, no está respaldada.
 Responde SOLO con JSON: {"no_respaldadas": [números]} (lista vacía si todas lo están).
@@ -1485,6 +1488,9 @@ def _sin_tildes(texto: str) -> str:
 def _canonizar(texto: str) -> str:
     """Forma canónica para comparar: unidades, tolerancias, rangos y números unificados."""
     t = texto.replace("[DOCUMENTO SUSTITUIDO]", " ").replace("[DOCUMENTO OBSOLETO]", " ")
+    # Los modelos escriben «CMP‑02» y «3‑5» con guiones tipográficos: sin normalizarlos no se
+    # reconocía el código y la respuesta correcta se descartaba.
+    t = t.replace("\u2010", "-").replace("\u2011", "-").replace("\u2012", "-")
     t = t.replace("º", "°").replace("−", "-").replace("–", "-").replace("—", "-")
     t = _sin_tildes(t)
     t = re.sub(r"\+\s*/\s*-|\+\s*-(?=\s*\d)|\bmas\s*/?\s*menos\b|±|\btolerancias?\b", " ± ", t)
@@ -1611,6 +1617,17 @@ def _solo_declara_ausencia(oracion: str, estricto: bool) -> bool:
             and not (rasgos["numeros"] | rasgos["ids"] | rasgos["versiones"]))
 
 
+_RE_PETICION = re.compile(r"^\W*(?:por favor,?\s+)?(?:confirm[ea]|indi(?:que|ca)|especifi(?:que|ca)|"
+                          r"compruebe|verifique)\b.*\b(?:version|vehiculo|modelo)\b|^\W*(?:cual|que version)\b.*\?")
+
+
+def _es_peticion_al_tecnico(oracion: str) -> bool:
+    """Pedir al técnico que confirme su versión no es una afirmación sobre la documentación."""
+    rasgos = _analizar(oracion)
+    return (bool(_RE_PETICION.search(_canonizar(oracion)))
+            and not (rasgos["numeros"] | rasgos["ids"] | rasgos["versiones"]))
+
+
 def verificar_respaldo_extractivo(texto: str, evidencias: list, pregunta: Optional[str] = None,
                                   afirmaciones_citadas: Optional[list] = None) -> bool:
     """Verificación determinista y conservadora del respaldo de cada afirmación.
@@ -1637,7 +1654,7 @@ def verificar_respaldo_extractivo(texto: str, evidencias: list, pregunta: Option
         if any(cid not in por_id for cid in ids):
             return False
         for oracion in _dividir_oraciones(crudo):
-            if _solo_declara_ausencia(oracion, estricto):
+            if _solo_declara_ausencia(oracion, estricto) or (not estricto and _es_peticion_al_tecnico(oracion)):
                 continue
             resultado = _oracion_respaldada(oracion, [por_id[cid] for cid in ids], pregunta)
             if resultado is False:
@@ -1648,7 +1665,7 @@ def verificar_respaldo_extractivo(texto: str, evidencias: list, pregunta: Option
                     afirmaciones_citadas.append((oracion.strip(" .,;"), ids))
         posicion = cita.end()
     for oracion in _dividir_oraciones(texto[posicion:]):
-        if _solo_declara_ausencia(oracion, estricto):
+        if _solo_declara_ausencia(oracion, estricto) or (not estricto and _es_peticion_al_tecnico(oracion)):
             continue
         rasgos = _analizar(oracion)
         if rasgos["palabras"] | rasgos["numeros"] | rasgos["ids"] | rasgos["versiones"]:
@@ -1691,9 +1708,11 @@ def _comprobar_respaldo(pregunta: str, texto: str, evidencias: list, agente: "Ag
 def _cabecera(ev: Dict[str, Any]) -> str:
     meta = ev.get("metadata") or {}
     versiones = ", ".join(str(v) for v in meta.get("versiones") or []) or "-"
+    edicion = meta.get("version_documento") or meta.get("version") or "-"
+    sustituto = f", sustituido por {meta['sustituido_por']}" if meta.get("sustituido_por") else ""
     return (f"(Doc: {meta.get('documento', 'Manual')}, Sección: {meta.get('seccion', '-')}, "
             f"Pág: {meta.get('pagina', '-')})\nVersiones del vehículo: {versiones} · "
-            f"Estado: {ev.get('estado_documento', 'vigente')}")
+            f"Edición del documento: {edicion} · Estado: {ev.get('estado_documento', 'vigente')}{sustituto}")
 
 
 _RE_CODIGO_PREGUNTA = re.compile(r"\b[A-Za-z]{2,}\d*(?:-[A-Za-z0-9]+)*-\d+[A-Za-z0-9]*\b")
@@ -1764,13 +1783,26 @@ def redactar_respuesta_con_verificacion(pregunta: str, evidencias: list, agente:
         return {"estado": "error", "texto": "Evidencias de Agente 2 inválidas.", "fuentes": []}
     try:
         with agente.presupuesto_llm():
-            return _redactar_respuesta_con_verificacion(pregunta, evidencias, agente, aviso_obsoleto)
+            return _avisar_si_cita_sustituida(
+                _redactar_respuesta_con_verificacion(pregunta, evidencias, agente, aviso_obsoleto), evidencias)
     except Exception as exc:
         logger.error("Fallo del modelo redactor (%s).", type(exc).__name__)
         res_ext = _respuesta_fallback_extractiva(pregunta, evidencias, agente, aviso_obsoleto, reintentos=1)
         if res_ext is not None:
             return res_ext
         return {"estado": "error", "texto": "Error de comunicación con el modelo redactor.", "fuentes": []}
+
+
+AVISO_CITA_SUSTITUIDA = "AVISO: se cita documentación SUSTITUIDA u OBSOLETA."
+
+
+def _avisar_si_cita_sustituida(resultado: dict, evidencias: list) -> dict:
+    """RNF-CAL-02: quien lee la respuesta debe saber que un dato sale de un documento retirado."""
+    retiradas = {e["chunk_id"] for e in evidencias if e.get("estado_documento") in ("sustituido", "obsoleto")}
+    if (resultado.get("estado") == "respuesta" and not resultado["texto"].startswith("AVISO")
+            and retiradas & set(resultado.get("fuentes") or [])):
+        resultado["texto"] = f"{AVISO_CITA_SUSTITUIDA}\n\n{resultado['texto']}"
+    return resultado
 
 
 def _redactar_respuesta_con_verificacion(
