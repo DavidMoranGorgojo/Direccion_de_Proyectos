@@ -64,6 +64,7 @@ class IncidentsWindow(QWidget):
 
         self.list = QListWidget()
         self.list.setWordWrap(True)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)   # el texto ya salta de línea
         self.list.currentRowChanged.connect(self._on_row)
         self.detail = QPlainTextEdit()
         self.detail.setReadOnly(True)
