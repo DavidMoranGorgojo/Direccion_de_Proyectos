@@ -65,4 +65,4 @@ From: python@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e
     test -f /etc/asound.conf
     ls /usr/lib/*/alsa-lib/libasound_module_pcm_pulse.so
     cd /opt/arsoft/frontend
-    QT_QPA_PLATFORM=offscreen python -c "import PySide6.QtWidgets, config, services.api as api, services.speech; print('Frontend OK, modo simulado:', api.is_mock())"
+    QT_QPA_PLATFORM=offscreen python -c "import PySide6.QtWidgets, pymupdf, config, services.api as api, services.speech, services.resaltado, views.visor_fuentes; print('Frontend OK, modo simulado:', api.is_mock())"

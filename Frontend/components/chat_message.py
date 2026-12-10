@@ -61,7 +61,10 @@ class ChatMessage(QWidget):
                 title.setObjectName("sourcesTitle")
                 col.addWidget(title)
                 for n, s in enumerate(message.sources, 1):
-                    col.addWidget(SourceCard(s, n))
+                    card = SourceCard(s, n)
+                    card.btn_ver.clicked.connect(
+                        lambda _=False, s=s, n=n, t=message.text: self._ver_fuente(s, t, n))
+                    col.addWidget(card)
             if message.status == STATUS_OK and message.trace_id:   # el Backend solo valora "respuesta"
                 col.addLayout(self._build_rating(message.rating))
 
@@ -81,6 +84,10 @@ class ChatMessage(QWidget):
         else:
             row.addWidget(self.bubble)
             row.addStretch()
+
+    def _ver_fuente(self, source, texto: str, numero: int) -> None:
+        from views import visor_fuentes          # se carga solo al abrir una fuente
+        visor_fuentes.abrir_visor(self.window(), source, texto, numero)
 
     # ------------------------------------------------------------ valoración
     def _build_rating(self, current: bool | None) -> QHBoxLayout:

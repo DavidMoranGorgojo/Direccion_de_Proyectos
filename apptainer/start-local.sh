@@ -68,6 +68,10 @@ if [[ "$schema_ok" != "t" ]]; then
   exit 1
 fi
 if ! grep -q '^arsoft-api[[:space:]]' <<< "$instances"; then
+  # PDF del corpus (solo lectura) para el visor de fuentes: GET /documentos/{codigo}.
+  manuales="${ARSOFT_MANUALES_DIR:-$HERE/../data/manuales}"
+  api_binds=()
+  if [[ -d "$manuales" ]]; then api_binds=(--bind "$manuales:/data/manuales:ro"); fi
   # Variables opcionales del Backend: con --cleanenv solo llegan al contenedor si local.env les da
   # valor; si no, el Backend usa sus valores por defecto (ver Backend/readme.md).
   for name in ARSOFT_SESSION_MINUTES ARSOFT_CONSULTAS_POR_MINUTO ARSOFT_VALORACIONES_POR_MINUTO \
@@ -79,7 +83,7 @@ if ! grep -q '^arsoft-api[[:space:]]' <<< "$instances"; then
   APPTAINERENV_DATABASE_URL="$DATABASE_URL" \
   APPTAINERENV_ARSOFT_AGENT_TIMEOUT_SECONDS="$ARSOFT_AGENT_TIMEOUT_SECONDS" \
   APPTAINERENV_AGENTES_URL="${AGENTES_URL:-http://127.0.0.1:8001}" \
-    apptainer instance start --cleanenv "$IMAGES/backend.sif" arsoft-api
+    apptainer instance start --cleanenv "${api_binds[@]}" "$IMAGES/backend.sif" arsoft-api
 fi
 for attempt in {1..20}; do
   if curl --max-time 2 -fsS http://127.0.0.1:8000/health 2>/dev/null; then
