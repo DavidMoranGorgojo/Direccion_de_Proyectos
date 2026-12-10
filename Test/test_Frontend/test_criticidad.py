@@ -51,6 +51,15 @@ class CodigosDTC(unittest.TestCase):
         self.assertIsNone(nivel("HTM-0503 y HTM-0999"))     # el desconocido podría ser peor
         self.assertEqual(nivel("HTM-0207 y HTM-0999"), MUY_ALTA)
 
+    def test_codigo_escrito_sin_htm(self):
+        self.assertEqual(nivel("Me sale el código 0207 en el cuadro"), MUY_ALTA)
+        self.assertEqual(nivel("Tengo el HTM-0101 y tambien el codigo DTC 0207"), MUY_ALTA)
+        self.assertIsNone(nivel("Código 0999"))
+        self.assertIsNone(nivel("El código postal es 28040 y lleva 2000 km"))
+
+    def test_hay_tres_testigos_es_muy_alta(self):
+        self.assertEqual(nivel("Hay tres testigos de avería en el cuadro, ¿qué hago?"), MUY_ALTA)
+
     def test_el_nombre_del_sistema_no_es_un_codigo(self):
         self.assertIsNone(nivel("¿Cómo funciona el ThermoDrive HTM-240?"))
 

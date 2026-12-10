@@ -107,8 +107,9 @@ def _nivel_riesgo(riesgo: str) -> int:
 def _codigos(texto: str) -> tuple[list[tuple[int, str, str]], bool]:
     """([(nivel, motivo, código)], hay_códigos_sin_dato)."""
     hallados, sin_dato = [], False
-    for m in re.finditer(r"\bhtm[\s-]*(\d{4})\b", texto):
-        codigo = m.group(1)
+    # También sin «HTM» («código 0207»): los del catálogo empiezan por 0.
+    for m in re.finditer(r"\b(?:htm[\s-]*(\d{4})|(?:codigo|dtc)\s*:?\s*(?:dtc\s*)?(0\d{3}))\b", texto):
+        codigo = m.group(1) or m.group(2)
         if _negado(texto, m.start()):
             continue
         if codigo not in DTC:
@@ -180,7 +181,7 @@ def _testigos(texto: str) -> tuple[list[tuple[int, str]], bool]:
         hallados.append((MUY_ALTA, adv + "TES-01 en rojo (temperatura de motor)"))
     varios = re.search(r"\b(?:tres|cuatro|cinco|seis|[3-8])(?:\s+o\s+mas)?\s+"
                        r"(?:testigos|luces|pilotos|chivatos)", texto)
-    if len(numeros) >= 3 or (varios and (activo or "a la vez" in texto)):
+    if len(numeros) >= 3 or (varios and (activo or "a la vez" in texto or re.search(r"\bhay\b", texto))):
         hallados.append((MUY_ALTA, adv + "tres o más testigos a la vez"))
     roja = rf"\b{_LUZ}\s+(?:roj\w+\s+(?:y\s+)?parpade|parpade\w+\s+(?:en\s+)?roj)"
     m = re.search(roja, resto)
