@@ -1039,9 +1039,10 @@ class Agente1:
             query_dict["filtros"] = filtros
 
             # El número de fragmentos lo fija el sistema, no el modelo.
-            opciones = query_dict.get("opciones")
-            opciones = dict(opciones) if isinstance(opciones, dict) else {"incluir_obsoletos": True}
-            opciones["top_k"] = FRAGMENTOS_POR_CONSULTA
+            # Unas opciones mal formadas se dejan como están para que el contrato las rechace.
+            opciones = query_dict.get("opciones", {"incluir_obsoletos": True})
+            if isinstance(opciones, dict):
+                opciones = {**opciones, "top_k": FRAGMENTOS_POR_CONSULTA}
             query_dict["opciones"] = opciones
 
             # Validar esquema contractual CTR-004
