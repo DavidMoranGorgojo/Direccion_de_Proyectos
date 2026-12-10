@@ -194,11 +194,15 @@ class ConBaseDeDatos(unittest.TestCase):
         iid = self.escalar(h, self.preguntar(h)).json()["id"]
         self.assertEqual(self.cambiar(adm, iid, estado="en_curso").json()["estado"], "en_curso")
         self.assertEqual(self.cambiar(adm, iid, estado="abierta").json()["estado"], "abierta")
-        r = self.cambiar(adm, iid, estado="resuelta", causa=" Aire en el circuito ", solucion="Purgar")
+        self.assertFalse(self.client.get(f"/incidencias/{iid}", headers=adm).json()["puede_resolver"])
+        r = self.cambiar(adm, iid, estado="resuelta", causa="Aire", solucion="Purgar")
+        self.assertEqual((r.status_code, r.json()["codigo_error"]), (403, "solo_autor"), r.text)
+        self.assertTrue(self.client.get(f"/incidencias/{iid}", headers=h).json()["puede_resolver"])
+        r = self.cambiar(h, iid, estado="resuelta", causa=" Aire en el circuito ", solucion="Purgar")
         self.assertEqual(r.status_code, 200, r.text)
         i = r.json()
         self.assertEqual((i["estado"], i["causa"], i["solucion"], i["resuelta_por"], i["usuario"]),
-                         ("resuelta", "Aire en el circuito", "Purgar", "admin", "usuario1"))
+                         ("resuelta", "Aire en el circuito", "Purgar", "usuario1", "usuario1"))
         self.assertTrue(i["resuelta_en"].endswith("Z"))
 
     def test_no_se_cierra_sin_causa_y_solucion(self):

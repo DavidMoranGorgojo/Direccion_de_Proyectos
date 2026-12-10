@@ -6,5 +6,5 @@
 - La conversación se copia al escalar: borrar el chat no borra la incidencia. Como mucho una sin resolver por conversación.
 - El resumen se genera sin modelo de lenguaje.
 
-## Pendiente de decidir
-- Hoy el propio autor puede marcar su incidencia como resuelta, no solo un administrador.
+## Quién resuelve
+- La resuelve el técnico que la abrió. El administrador ve todas y puede cambiar su estado, pero no cerrarlas.

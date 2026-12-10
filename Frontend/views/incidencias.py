@@ -192,6 +192,9 @@ class IncidentsWindow(QWidget):
         self.form.setVisible(item["estado"] != "resuelta")
         self.btn_open.setVisible(item["estado"] == "en_curso")
         self.btn_progress.setVisible(item["estado"] == "abierta")
+        resolver = item.get("puede_resolver", True)      # solo quien la abrió
+        for widget in (self.cause, self.solution, self.btn_resolve):
+            widget.setVisible(resolver)
 
     def _set_actions(self, enabled: bool) -> None:
         for button in (self.btn_open, self.btn_progress, self.btn_resolve):

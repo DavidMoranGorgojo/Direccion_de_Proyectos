@@ -36,6 +36,9 @@ RESULTADOS = {"respuesta": "respondida con documentación", "sin_evidencia": "si
               "aclaracion": "pendiente de una aclaración", "fuera_de_ambito": "fuera de ámbito"}
 # La búsqueda ignora mayúsculas y tildes: se normalizan igual el texto guardado y lo buscado
 _NORMAL = "translate(lower({}), 'áéíóúü', 'aeiouu')"
+SOLO_AUTOR = {"codigo_error": "solo_autor",
+              "mensaje": "Solo el técnico que abrió la incidencia puede resolverla."}
+
 _SELECT = """
     SELECT i.*, coalesce(u.nombre_usuario, '') AS usuario, coalesce(r.nombre_usuario, '') AS resolutor
     FROM aplicacion.incidencia i
@@ -66,6 +69,8 @@ def _incidencia(fila: dict, con_conversacion: bool = True) -> dict:
         "solucion": fila["solucion"], "resuelta_por": fila["resolutor"], "creada_en": _iso(fila["creada_en"]),
         "actualizada_en": _iso(fila["actualizada_en"]), "resuelta_en": _iso(fila["resuelta_en"]),
     }
+    if "puede_resolver" in fila:
+        datos["puede_resolver"] = fila["puede_resolver"]
     if con_conversacion:
         datos["conversacion"] = fila["conversacion"]
     return datos
@@ -100,7 +105,8 @@ def _propia(conn, incidencia_id: int, usuario: dict, bloquear: bool = False) -> 
         (incidencia_id, usuario["rol"] == "admin", usuario["id"])).fetchone()
     if not fila:
         raise HTTPException(404, detail=NO_ENCONTRADA)
-    return fila
+    # La cierra el técnico que la abrió; el administrador la ve, pero no la resuelve.
+    return {**fila, "puede_resolver": fila["usuario_id"] == usuario["id"]}
 
 
 @router.post("", status_code=201)
@@ -190,8 +196,11 @@ def cambiar(incidencia_id: int, datos: Cambio, usuario: Annotated[dict, Depends(
     resolver = datos.estado == "resuelta"
     causa, solucion = (datos.causa.strip(), datos.solucion.strip()) if resolver else ("", "")
     with connect() as conn:
-        if _propia(conn, incidencia_id, usuario, bloquear=True)["estado"] == "resuelta":
+        incidencia = _propia(conn, incidencia_id, usuario, bloquear=True)
+        if incidencia["estado"] == "resuelta":
             raise HTTPException(409, detail=YA_RESUELTA)
+        if resolver and not incidencia["puede_resolver"]:
+            raise HTTPException(403, detail=SOLO_AUTOR)
         if resolver and not (causa and solucion):
             raise HTTPException(422, detail=FALTA_CIERRE)
         conn.execute("""
