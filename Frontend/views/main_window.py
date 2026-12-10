@@ -16,6 +16,7 @@ from models.response import Response
 from paths import UI_FILE, icon, image
 from services import api
 from services.speech import MAX_AUDIO_BYTES, TranscriptionWorker
+from views.vehicle_panel import install_vehicle_panel
 
 MAX_BUBBLE_RATIO = 0.80
 MAX_BUBBLE_PX = 780
@@ -67,6 +68,7 @@ class MainWindow(QMainWindow):
                                  '<span style="font-size:11px; color:#b7d3df;">by ARSOFT</span>')
         self.user_label.setText(f"👤 {username}")
         self.btn_logout.clicked.connect(self._logout)
+        self.vehicle_panel = install_vehicle_panel(self)
 
         # iconos + modo
         self.btn_new.setIcon(QIcon(icon("plus.svg")))
