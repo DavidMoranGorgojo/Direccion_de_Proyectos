@@ -21,7 +21,7 @@ class App:
         self.login.show()
 
     def _on_login(self, res) -> None:
-        session.start(res.user, res.token, res.user_id)
+        session.start(res.user, res.token, res.user_id, res.rol)
         self.chat = MainWindow(res.user)
         self.chat.logged_out.connect(self._on_logout)
         self.chat.show()
