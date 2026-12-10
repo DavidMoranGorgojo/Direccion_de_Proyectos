@@ -7,4 +7,5 @@
 - El resumen se genera sin modelo de lenguaje.
 
 ## Quién resuelve
-- La resuelve el técnico que la abrió. El administrador ve todas y puede cambiar su estado, pero no cerrarlas.
+- La resuelve el técnico que la abrió. El administrador ve todas y puede cambiar su estado, pero no cerrarlas,
+  salvo que el usuario que la abrió se haya borrado: entonces la cierra el administrador.

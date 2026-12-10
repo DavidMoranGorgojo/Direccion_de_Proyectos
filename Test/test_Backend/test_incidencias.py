@@ -205,6 +205,15 @@ class ConBaseDeDatos(unittest.TestCase):
                          ("resuelta", "Aire en el circuito", "Purgar", "usuario1", "usuario1"))
         self.assertTrue(i["resuelta_en"].endswith("Z"))
 
+    def test_si_se_borra_al_autor_la_cierra_el_admin(self):
+        h, adm = self.login(), self.admin()
+        iid = self.escalar(h, self.preguntar(h)).json()["id"]
+        with connect() as conn:
+            conn.execute("UPDATE aplicacion.incidencia SET usuario_id = NULL WHERE id = %s", (iid,))
+        self.assertTrue(self.client.get(f"/incidencias/{iid}", headers=adm).json()["puede_resolver"])
+        r = self.cambiar(adm, iid, estado="resuelta", causa="Aire", solucion="Purga")
+        self.assertEqual((r.status_code, r.json()["resuelta_por"]), (200, "admin"), r.text)
+
     def test_no_se_cierra_sin_causa_y_solucion(self):
         h = self.login()
         iid = self.escalar(h, self.preguntar(h)).json()["id"]

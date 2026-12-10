@@ -105,8 +105,9 @@ def _propia(conn, incidencia_id: int, usuario: dict, bloquear: bool = False) -> 
         (incidencia_id, usuario["rol"] == "admin", usuario["id"])).fetchone()
     if not fila:
         raise HTTPException(404, detail=NO_ENCONTRADA)
-    # La cierra el técnico que la abrió; el administrador la ve, pero no la resuelve.
-    return {**fila, "puede_resolver": fila["usuario_id"] == usuario["id"]}
+    # La cierra el técnico que la abrió; el administrador solo si ese usuario ya no existe.
+    huerfana = fila["usuario_id"] is None and usuario["rol"] == "admin"
+    return {**fila, "puede_resolver": huerfana or fila["usuario_id"] == usuario["id"]}
 
 
 @router.post("", status_code=201)
