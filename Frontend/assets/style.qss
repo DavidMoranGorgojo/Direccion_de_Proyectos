@@ -137,3 +137,7 @@ QPushButton#btnRate:hover { background: #262c3a; }
 QPushButton#btnRate:checked { background: #12324a; border: 1px solid #0893fa; }
 QPushButton#btnRate:disabled { opacity: 0.6; }
 QLabel#ratingError { color: #ff8d97; font-size: 11px; }
+
+/* modo guiado */
+QPushButton#btnGuiado { background: #1e2330; border: 1px solid #0893fa; border-radius: 10px; padding: 8px 14px; text-align: left; }
+QPushButton#btnGuiado:hover { background: #262c3a; }

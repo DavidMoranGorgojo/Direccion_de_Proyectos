@@ -24,6 +24,7 @@ from .historial import ConversacionAjena, guardar_turno, reservar_chat
 from .historial import router as historial
 from . import limite_consultas
 from .links import connect, service_access, service_headers
+from .procedimientos import router as procedimientos
 from .registro import registrar
 from .registro import router as registro
 from .sesiones import router as sesiones
@@ -64,6 +65,7 @@ app.include_router(sesiones)
 app.include_router(historial)
 app.include_router(registro)
 app.include_router(valoracion)  # POST /valoracion (CTR-001)
+app.include_router(procedimientos)  # GET /procedimientos (modo guiado)
 
 
 @app.get("/", include_in_schema=False)
