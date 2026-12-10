@@ -222,6 +222,9 @@ def setup_qt_harness() -> None:
         def setFocusPolicy(self, policy):
             pass
 
+        def setStyleSheet(self, css):
+            self._style_sheet = css
+
         def setFixedSize(self, w, h):
             pass
 
@@ -548,6 +551,12 @@ def setup_qt_harness() -> None:
 
         def verticalScrollBar(self):
             return self._vbar
+
+        def setWidgetResizable(self, resizable):
+            pass
+
+        def setWidget(self, widget):
+            self._add_child(widget)
 
     class QLayoutItem:
         def __init__(self, widget=None, is_stretch=False):
