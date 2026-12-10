@@ -17,6 +17,7 @@ from paths import UI_FILE, icon, image
 from services import api
 from views import metricas_acceso
 from services.speech import MAX_AUDIO_BYTES, TranscriptionWorker
+from views.incidencias_chat import IncidentsFeature
 
 MAX_BUBBLE_RATIO = 0.80
 MAX_BUBBLE_PX = 780
@@ -97,6 +98,7 @@ class MainWindow(QMainWindow):
         self._sounddevice = None
         self._rating_workers: list[api.RatingWorker] = []
         self._history_action_worker: api.HistoryActionWorker | None = None
+        self.incidencias = IncidentsFeature(self)   # escalado e histórico
 
         # --- señales ---
         self.btn_new.clicked.connect(self.new_chat)
@@ -349,6 +351,7 @@ class MainWindow(QMainWindow):
         row = ChatMessage(m)
         if row.btn_up is not None:                # respuesta valorable (estado "respuesta" con trace_id)
             row.rating_requested.connect(lambda util, r=row, msg=m: self._rate(r, msg, util))
+        self.incidencias.decorate(row, m)
         self._insert_row(row)
         return row
 
@@ -621,4 +624,5 @@ class MainWindow(QMainWindow):
                   self._speech_worker, *self._rating_workers):
             if w is not None:
                 w.wait(35000 if w is self._speech_worker else 3000)
+        self.incidencias.close()
         super().closeEvent(e)
