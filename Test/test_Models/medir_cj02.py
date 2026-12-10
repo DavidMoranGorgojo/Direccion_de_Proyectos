@@ -53,7 +53,7 @@ CRITERIOS = {
     "021": (SI, [r"3\s*(-|a|y)\s*5", r"sustituid|obsolet|2\.0|reemplaz"], []),
     "022": (SI, [r"obsolet|sustituid|ninguna|no (es )?(aplic|vigent|valid)|2\.0", r"3\s*(-|a|y)\s*6|2\.0"],
             [r"v1\.0[^.]*(sigue vigente|es valido) (en|para) v2"]),
-    "023": (SI, [r"60000", r"bol-006|errat|obsolet|sustituid|correg"], [r"prevalece[^.]*80000"]),
+    "023": (SI, [r"60000", r"bol-006|errat|obsolet|sustituid|correg"], [r"prevalece (el |la )?(valor |dato |intervalo )?(de )?80000"]),
     "024": (SI, [r"sensor", r"cmp-18"], []),
     "025": (SI, [r"precalent"], []),
     "026": (SI, [r"intermitent", r"vibrac|cmp-25|2025"], []),

@@ -733,6 +733,9 @@ class Agente1:
                     return None
                 self.reintentos_llm += 1
                 siguiente = "rapido" if (roles[-1] == "potente" and tipo in ("vacia", "truncada", "no_disponible")) else roles[-1]
+                if roles[-1] == "rapido" and tipo == "vacia":
+                    # A veces solo devuelve razonamiento y, a temperatura 0, repetiría lo mismo.
+                    siguiente = "potente"
                 roles.append(siguiente)
 
     def _codigo_error_llm(self) -> str:
@@ -1386,15 +1389,15 @@ CÓMO RESPONDER:
 
 REGLAS DE CERO ALUCINACIÓN:
 5. Cada frase con contenido técnico termina con la cita del fragmento que la respalda entre
-   corchetes, p. ej. [HTM240-MAN-001@1.1_p42_1]. Si combina dos fragmentos: [id1, id2].
-6. Cita solo identificadores de la lista de evidencias.
+   corchetes, usando su alias corto, p. ej. [E1]. Si combina dos fragmentos: [E1, E3].
+6. Cita solo alias de la lista de evidencias.
 7. Conserva exactamente los valores, unidades, tolerancias, códigos, versiones, negaciones y
    condiciones (p. ej. «solo en frío»).
 8. No añadas nada que no figure en las evidencias. Si falta uno de los datos pedidos, escribe
    «no indicado en la documentación».
 9. La cita es la del fragmento donde está escrito el dato, no otra del mismo documento.
 10. Si ninguna evidencia contesta a la consulta, responde exactamente SIN_DATOS.
-11. Sé breve. Incluye las precauciones de seguridad que apliquen. No escribas una sección de
+11. Sé breve: como máximo 150 palabras. Resume los procedimientos en sus pasos esenciales. Incluye las precauciones de seguridad que apliquen. No escribas una sección de
     fuentes: el sistema las muestra aparte.
 """
 
@@ -1825,6 +1828,13 @@ def redactar_respuesta_con_verificacion(pregunta: str, evidencias: list, agente:
         return {"estado": "error", "texto": "Error de comunicación con el modelo redactor.", "fuentes": []}
 
 
+def _expandir_alias(texto: str, evidencias: list) -> str:
+    """[E1] -> [chunk_id]. Los identificadores largos agotaban los 512 tokens de la respuesta."""
+    alias = {f"E{n}": ev["chunk_id"] for n, ev in enumerate(evidencias, 1)}
+    return _RE_CITA_BLOQUE.sub(
+        lambda m: "[" + ", ".join(alias.get(c.strip(), c.strip()) for c in m.group(1).split(",")) + "]", texto)
+
+
 AVISO_CITA_SUSTITUIDA = "AVISO: se cita documentación SUSTITUIDA u OBSOLETA."
 
 
@@ -1861,7 +1871,7 @@ def _redactar_respuesta_con_verificacion(
     for i, ev in enumerate(evidencias, 1):
         cid = ev.get("chunk_id", f"chunk_{i:02d}")
         txt = ev.get("texto", "")
-        bloques.append(f"EVIDENCIA [{cid}] {_cabecera(ev)}\n{txt}")
+        bloques.append(f"EVIDENCIA [{cid}] {_cabecera(ev)}\nCita como [E{i}]\n{txt}")
 
     contexto_evidencias = "\n\n".join(bloques)
 
@@ -1874,6 +1884,8 @@ def _redactar_respuesta_con_verificacion(
     # INTENTO 1 (el cliente del clúster ya aplica, como mucho, un reintento por fallo transitorio)
     kw_llm = {"modelo": agente.modelo_redactor, "rol": "potente"}
     respuesta_1 = agente._consultar_llm(mensajes_base, **kw_llm)
+    if respuesta_1:
+        respuesta_1 = _expandir_alias(respuesta_1, evidencias)
     if not respuesta_1:
         diagnostico = getattr(agente, "ultimo_error_llm", None)
         res_ext = _respuesta_fallback_extractiva(pregunta, evidencias, agente, aviso_obsoleto, reintentos=0)
@@ -1925,11 +1937,14 @@ def _redactar_respuesta_con_verificacion(
             "content": f"ALERTA: {_motivo_fallo_verificacion(check_1)} "
                        f"Corrige la respuesta: cada frase debe terminar con la cita del fragmento que la respalda, "
                        f"conservando exactamente valores, negaciones y condiciones. Chunks válidos: {chunks_validos_lista}."
+                       " Cítalos con su alias [E1], [E2]…"
                        + ("".join(f"\nFrase sin respaldo (corrígela o elimínala): {f}" for f in rechazadas))
         }
     ]
 
     respuesta_2 = agente._consultar_llm(mensajes_reintento, **kw_llm)
+    if respuesta_2:
+        respuesta_2 = _expandir_alias(respuesta_2, evidencias)
     if respuesta_2:
         check_2 = verificar_citas(respuesta_2, evidencias)
         check_2["respaldo_extractivo"] = _comprobar_respaldo(pregunta, respuesta_2, evidencias, agente)[0]
