@@ -1608,13 +1608,19 @@ def _oracion_respaldada(oracion: str, citadas: List[Dict[str, Any]],
         union["palabras"] |= {_raiz(p) for p in _PALABRAS_FUENTE}
 
     if pregunta is not None:
-        for extra in [_analizar(pregunta)] + [_analizar(_texto_metadatos(ev)) for ev in citadas]:
-            for k in ("numeros", "ids", "versiones"):
-                union[k] |= extra[k]
+        for k in ("numeros", "ids", "versiones"):
+            union[k] |= _analizar(pregunta)[k]
+        # De los metadatos, la página y la sección no son datos técnicos (solo si se citan como fuente).
+        for ev in citadas:
+            for k in ("ids", "versiones"):
+                union[k] |= _analizar(_texto_metadatos(ev))[k]
     # 1. Cifras, identificadores, versiones y comparadores: exactos.
     for clave in ("numeros", "ids", "versiones", "comparadores"):
         if not claim[clave] <= union[clave]:
             return False
+    if _RE_DISPENSA.search(_canonizar(oracion)) and not any(
+            _RE_DISPENSA.search(_canonizar(ev["texto"])) for ev in citadas):
+        return False
     if pregunta is not None:
         return True
     # 2. Cobertura mínima de las palabras de contenido.
@@ -1670,9 +1676,33 @@ def _sin_silencio_sobre_parada(texto: str) -> str:
     return "\n".join(lineas).strip() or ("SIN_DATOS" if texto.strip() else texto)
 
 
+# Una frase que solo declara una ausencia o pide la versión no se verifica; si además lleva una orden
+# en otra parte («…; apague el motor») sí hay que verificarla.
+_ORDEN = re.compile(
+    r"^\W*(?:\w+\s+){0,2}?(?:apague|apaga|desconecte|desconecta|conecte|conecta|retire|retira|detenga|deten|"
+    r"pare|sustituya|sustituye|abra|abre|cierre|cierra|purgue|reponga|repon|rellene|rellena|desmonte|"
+    r"desmonta|manipule|toque|conduzca|circule|continue|siga|arranque|afloje|compruebe|verifique|"
+    r"debe|debes|puede|puedes|hay que)\b")
+_RE_CLAUSULA = re.compile(r"[;:,]|\b(?:pero|y|aunque)\b")
+_RE_PIDE_DATO = re.compile(r"\b(?:confirm\w*|indi\w+|especifi\w+|compruebe|verifique)\b.*"
+                           r"\b(?:version|vehiculo|modelo)\b")
+
+
+def _lleva_orden(canonica: str) -> bool:
+    return any(_ORDEN.search(c) and not (_RE_PIDE_DATO.search(c) or _RE_NO_INDICADO.search(c))
+               for c in _RE_CLAUSULA.split(canonica))
+
+
+# Dispensar de algo («no es necesario desconectar») solo vale si el fragmento también dispensa.
+_RE_DISPENSA = re.compile(r"\bno\s+(?:es\s+(?:necesari[oa]s?|obligatori[oa]s?|precis[oa]s?)\b|hace falta|se\s+(?:requiere|necesita|exige)|"
+                          r"(?:siempre\s+)?(?:se\s+)?(?:requiere|necesita|exige)n?)\b|\bsin necesidad de\b")
+
+
 def _solo_declara_ausencia(oracion: str, estricto: bool) -> bool:
     """La frase solo dice que un dato no está en la documentación: no afirma nada verificable."""
     canonica = _canonizar(oracion)
+    if _lleva_orden(canonica):
+        return False
     if _RE_NO_INDICADO.search(canonica):
         return True
     rasgos = _analizar(oracion)
@@ -1687,7 +1717,8 @@ _RE_PETICION = re.compile(r"^\W*(?:por favor,?\s+)?(?:confirm[ea]|indi(?:que|ca)
 def _es_peticion_al_tecnico(oracion: str) -> bool:
     """Pedir al técnico que confirme su versión no es una afirmación sobre la documentación."""
     rasgos = _analizar(oracion)
-    return (bool(_RE_PETICION.search(_canonizar(oracion)))
+    canonica = _canonizar(oracion)
+    return (bool(_RE_PETICION.search(canonica)) and not _lleva_orden(canonica)
             and not (rasgos["numeros"] | rasgos["ids"] | rasgos["versiones"]))
 
 

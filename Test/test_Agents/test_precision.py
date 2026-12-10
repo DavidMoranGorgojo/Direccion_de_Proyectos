@@ -111,6 +111,56 @@ class SinAlegarSilencioSobreLaParada(unittest.TestCase):
         self.assertEqual(res["estado"], "sin_evidencia")
 
 
+class HuecosDelVerificador(unittest.TestCase):
+    """Formas en que una frase sin respaldo llegaba al técnico."""
+    PREGUNTA = "par de apriete y batería"
+
+    def comprobar(self, texto, evidencia, **meta):
+        e = ev("A1", evidencia)
+        e["metadata"].update(meta)
+        vistas = []
+        ok = core.verificar_respaldo_extractivo(texto, [e], self.PREGUNTA, vistas)
+        return ok, " | ".join(frase for frase, _ in vistas)
+
+    def test_una_orden_pegada_a_no_indicado_se_somete_al_juez(self):
+        for frase, orden in (
+                ("No indicado en la documentación el sentido de giro; apague el motor de inmediato", "apague el motor"),
+                ("Apague el motor, pero no indicado en la documentación el sentido de giro", "Apague el motor"),
+                ("Verifique la versión del vehículo y desconecte la batería antes de tocar el sistema",
+                 "desconecte la batería")):
+            with self.subTest(frase=frase):
+                _, al_juez = self.comprobar(f"{frase}. El par es 25 N·m [A1].", "Par: 25 N·m.")
+                self.assertIn(orden, al_juez)
+
+    def test_declarar_una_ausencia_o_pedir_la_version_sigue_sin_juzgarse(self):
+        for frase in ("No indicado en la documentación cada cuánto debe sustituirse",
+                      "No se indica en la documentación el intervalo de sustitución ni el par de apriete",
+                      "Confirme la versión de su vehículo para aplicar el criterio correcto"):
+            with self.subTest(frase=frase):
+                ok, al_juez = self.comprobar(f"El par es 25 N·m [A1]. {frase}.", "Par: 25 N·m.")
+                self.assertTrue(ok)
+                self.assertNotIn(frase[:20], al_juez)
+
+    def test_no_se_dispensa_lo_que_el_fragmento_no_dispensa(self):
+        evidencia = "Desconecte siempre la batería antes de cualquier intervención."
+        for frase in ("No es necesario desconectar la batería", "No hace falta desconectar la batería",
+                      "Se puede intervenir sin necesidad de desconectar la batería"):
+            with self.subTest(frase=frase):
+                self.assertFalse(self.comprobar(f"{frase} [A1].", evidencia)[0])
+
+    def test_si_el_fragmento_dispensa_se_acepta(self):
+        self.assertTrue(self.comprobar("No es necesario purgar el circuito [A1].",
+                                       "Tras esta intervención no es necesario purgar el circuito.")[0])
+
+    def test_no_es_necesariamente_no_es_una_dispensa(self):
+        self.assertTrue(self.comprobar("No es necesariamente una avería, puede ser normal en frío [A1].",
+                                       "Con temperatura baja la calefacción puede tardar; es normal en frío.")[0])
+
+    def test_el_numero_de_pagina_no_respalda_un_valor(self):
+        self.assertFalse(self.comprobar("El par de apriete es 47 N·m [A1].", "Par de apriete: 25 N·m.", pagina=47)[0])
+        self.assertTrue(self.comprobar("Figura en la página 47: par de 25 N·m [A1].", "Par de apriete: 25 N·m.",
+                                       pagina=47)[0])
+
 class SegundaOpinionDelJuez(unittest.TestCase):
     """El modelo rápido rechazaba conclusiones correctas («Hay avería» tras comparar con el rango).
     Lo que rechaza se revisa con el potente; solo se descarta lo que rechazan los dos."""
