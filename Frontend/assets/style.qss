@@ -137,3 +137,16 @@ QPushButton#btnRate:hover { background: #262c3a; }
 QPushButton#btnRate:checked { background: #12324a; border: 1px solid #0893fa; }
 QPushButton#btnRate:disabled { opacity: 0.6; }
 QLabel#ratingError { color: #ff8d97; font-size: 11px; }
+
+/* ---------- Distintivo de criticidad (1 baja … 4 muy alta) ---------- */
+QFrame#criticality { border-radius: 10px; }
+QLabel#criticalityTitle { font-weight: 700; }
+QLabel#criticalityReason { color: #8a93a3; font-size: 11px; }
+QFrame#criticality[nivel="1"] { background: #16281f; border: 1px solid #3f7d5a; }
+QFrame#bubbleBot QLabel#criticalityTitle[nivel="1"] { color: #7fd6a4; }
+QFrame#criticality[nivel="2"] { background: #3a2f12; border: 1px solid #a5822a; }
+QFrame#bubbleBot QLabel#criticalityTitle[nivel="2"] { color: #f0c05a; }
+QFrame#criticality[nivel="3"] { background: #3d2412; border: 1px solid #c2661d; }
+QFrame#bubbleBot QLabel#criticalityTitle[nivel="3"] { color: #ffa35c; }
+QFrame#criticality[nivel="4"] { background: #47171c; border: 1px solid #e5484d; }
+QFrame#bubbleBot QLabel#criticalityTitle[nivel="4"] { color: #ff9aa0; }

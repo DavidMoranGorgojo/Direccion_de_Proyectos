@@ -2,6 +2,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout,
                                QWidget)
 
+from components.criticality_banner import CriticalityBanner
 from components.source_card import SourceCard
 from models.message import Message
 from models.dates import parse
@@ -29,9 +30,11 @@ class ChatMessage(QWidget):
 
     rating_requested = Signal(bool)           # True = útil (👍), False = no útil (👎)
 
-    def __init__(self, message: Message | None = None, text: str | None = None, parent=None):
+    def __init__(self, message: Message | None = None, text: str | None = None, parent=None,
+                 criticidad=None):
         super().__init__(parent)
         self.btn_up = self.btn_down = self.rating_error = None   # solo existen en respuestas valorables
+        self.criticality = None                   # distintivo, solo si hay dato documentado
         self.bubble = QFrame()
         col = QVBoxLayout(self.bubble)
         col.setContentsMargins(16, 12, 16, 10)
@@ -55,6 +58,9 @@ class ChatMessage(QWidget):
             if badges.count():
                 badges.addStretch()
                 col.addLayout(badges)
+            if criticidad is not None:
+                self.criticality = CriticalityBanner(criticidad)
+                col.addWidget(self.criticality)
             self._add_text(col, message.text, markdown=True)
             if message.sources:
                 title = QLabel("FUENTES")
@@ -142,6 +148,6 @@ class ChatMessage(QWidget):
         fm = self.label.fontMetrics()
         lines = self.label.text().splitlines() or [""]
         natural = max(fm.horizontalAdvance(l) for l in lines) + 8
-        has_extras = self.bubble.findChild(SourceCard) is not None
+        has_extras = self.criticality is not None or self.bubble.findChild(SourceCard) is not None
         wanted = width - 32 if has_extras else min(natural, width - 32)
         self.label.setMinimumWidth(max(40, wanted))
