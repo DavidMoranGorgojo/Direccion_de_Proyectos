@@ -116,7 +116,7 @@ Hecho el 10-12 (noche): ramas conjuntas, revisión con Haiku, verificador, tres 
 nuevas en la aplicación real, manejada por script (Backend de cada rama contra una copia de la base).
 
 1. **Probar a mano** la voz (micrófono) y dar un repaso visual a las pantallas.
-2. Arreglar los 3 tests de integración que vienen de antes.
+2. ~~Tests de integración~~: arreglados (el modelo falso copiaba la cabecera de la evidencia; y `test_conexion_real` dejaba el límite del Backend en 1,5 s). Batería con base de datos: 1474 pasan, 0 fallan.
 3. Revisar tiempos frente a la especificación (25 s / 10 s) y ajustar los 210 s.
 4. Valorar PR #79 y decidir cómo subir.
 5. **Despliegue local / on-prem:** al final (el Agente 1 ya admite Ollama; falta medir la precisión).
