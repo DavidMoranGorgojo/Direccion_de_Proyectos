@@ -8,7 +8,6 @@ Documento de traspaso para continuar en una sesión nueva de Claude Code.
 - **Usa el conector de Google Drive** para especificaciones, contratos, diseño y seguimientos (apartado 10). No des por supuesto un requisito sin comprobarlo.
 - Lee la memoria persistente (`MEMORY.md`).
 - Responder en español.
-- **Hay cambios sin commit en `Agents/`** (apartado 6). No los descartes.
 
 **Reglas:** no subir a GitHub, abrir PR, fusionar ni borrar ramas remotas sin que se pida. Integrar con merge, no rebase. Los PR del equipo van a la rama `fixes`. La clave de Legio no se pide en el chat: se escribe en la terminal. Los programas que no hayas arrancado tú (p. ej. los Docker `crixol`) no se paran: se le pide al usuario.
 
@@ -76,7 +75,8 @@ Con base de datos real aislada (`arsoft_test`), batería completa por rama:
 | v9 (sesión anterior) | 35 | 0 | 1 | 7,7 / 16 s |
 | v10 (`decf3b0`) | 36 | 0 | 0 | 6,8 / 9,6 s |
 | v11 (arreglo de listas) | 36 | 0 | 0 | 5,1 / 6,9 s |
-| **v13 (casi `3646829`)** | **35** | **0** | 1 (012) | 7,0 / 12,3 s |
+| v13 (casi `3646829`) | 35 | 0 | 1 (012) | 7,0 / 12,3 s |
+| **v16 (segunda opinión del juez)** | **36** | **0** | 0 | 5,0 / 9,5 s |
 
 - v13 no incluye el último arreglo del commit («cuatro vías» en las respuestas «no indicado»).
 - Cautelas: las 40 se usaron para ajustar; el corrector es propio; hay variación entre pasadas; no se puede garantizar cero alucinaciones.
@@ -96,28 +96,22 @@ Con base de datos real aislada (`arsoft_test`), batería completa por rama:
 | Razonamiento del modelo en pantalla («We need INCOMPLETA») | Cualquier texto se trataba como repregunta | Solo se muestra una pregunta bien formada; si no, se busca |
 | Detener el vehículo no salía primero; casos HIS como norma | Prompt del redactor | Reglas añadidas |
 
-## 6. Trabajo a medias: SIN COMMIT, sin medir y sin revisar
+## 6. Segunda opinión del modelo potente (decidido y con commit)
 
-Lo empezó un agente (Opus) que se paró. Ficheros: `Agents/agente1/core.py`, `Test/test_Agents/test_precision.py`, `Test/test_Agents/test_segunda_opinion_clasificador.py`. Los tests de agentes pasan (283).
-
-1. Si el modelo rápido quiere **repreguntar**, decide antes el potente (para «tengo tres testigos encendidos», que debería contestar que se detenga el vehículo).
-2. Si el **juez** rápido rechaza frases (o no da veredicto), las revisa el potente y solo se descarta lo que rechazan los dos (el rápido rechazaba conclusiones correctas como «Hay avería»).
-
-**Antes de aceptarlo:** medir CJ-02, conversaciones y DEV, y comprobar que sigue rechazando afirmaciones falsas (el punto 2 afloja la verificación). Hay una medición parcial de 7 preguntas en `resultados/v14wip.json`. La copia `~/arsoft-mejoras/repo` contiene estos cambios.
-
-Siguen fallando en la última medición DEV: par de apriete (arreglado después, sin medir), tres testigos, algunos seguimientos que acaban en error de verificación («¿puedo seguir circulando?», «¿en qué modo se nota más?»), y «testigo de presión» salió una vez como «no indicado».
+- **Verificador: se queda.** Lo que rechaza el juez rápido (o todo, si no da veredicto) lo revisa el potente y solo se descarta lo que rechazan los dos. v16: CJ-02 36/36, DEV sin errores. 10 afirmaciones falsas ×3: rechazadas las 30. Casos sencillos y escritos a mano: no garantiza cero alucinaciones.
+- **Clasificador: descartada.** El potente rechazaba como ajena «Tengo tres testigos encendidos a la vez» y convertía seguimientos sin contexto en «fuera de ámbito».
+- **Probado y descartado:** decir en el prompt que los testigos del cuadro son del sistema. No cambió nada en ese caso (sigue repreguntando) y la pasada (v15) salió 34/36.
 
 ## 7. Falta por hacer (en orden)
 
-1. Medir y decidir sobre el apartado 6.
-2. Integrar las ramas en las tres conjuntas, pasar los tests y la revisión con Haiku.
-3. Arreglar los 3 tests de integración que vienen de antes.
-4. **Probar en la app:** voz (ya existía, `Frontend/services/speech.py`), pulgares, emoji de usuario, citas numeradas y las seis pantallas nuevas. Ojo: `arrancar.sh` copia solo `mejoras-agentes`; para probar funcionalidades hay que ajustarlo a la rama conjunta.
-5. Puntuar el grupo reservado.
-6. Revisar tiempos frente a la especificación (25 s / 10 s) y ajustar los 210 s.
-7. Valorar PR #79 y decidir cómo subir.
-8. **Despliegue local / on-prem:** al final (el Agente 1 ya admite Ollama; falta medir la precisión).
-9. Descartadas o aparcadas: multilingüe (el verificador está en español) y reconocimiento de testigos por imagen (no se sabe si Legio tiene modelo con visión).
+1. Integrar las ramas en las tres conjuntas, pasar los tests y la revisión con Haiku.
+2. Arreglar los 3 tests de integración que vienen de antes.
+3. **Probar en la app:** voz (ya existía, `Frontend/services/speech.py`), pulgares, emoji de usuario, citas numeradas y las seis pantallas nuevas. Ojo: `arrancar.sh` copia solo `mejoras-agentes`; para probar funcionalidades hay que ajustarlo a la rama conjunta.
+4. Puntuar el grupo reservado.
+5. Revisar tiempos frente a la especificación (25 s / 10 s) y ajustar los 210 s.
+6. Valorar PR #79 y decidir cómo subir.
+7. **Despliegue local / on-prem:** al final (el Agente 1 ya admite Ollama; falta medir la precisión).
+8. Descartadas o aparcadas: multilingüe (el verificador está en español) y reconocimiento de testigos por imagen (no se sabe si Legio tiene modelo con visión).
 
 ## 8. Cambios y decisiones que comentar con el equipo
 
