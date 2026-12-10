@@ -77,6 +77,8 @@ QFrame#sourceCard:hover { border: 1px solid #0893fa; }
 QLabel#sourceDoc  { font-weight: 600; color: #cfd6e4; }
 QLabel#sourceMeta { color: #8a93a3; font-size: 12px; }
 QLabel#sourceObsolete { color: #f0c05a; font-size: 12px; font-weight: 600; }
+QPushButton#btnVerFuente { background: transparent; border: 1px solid #2a303b; border-radius: 8px; padding: 3px 10px; color: #cfd6e4; }
+QPushButton#btnVerFuente:hover { border: 1px solid #0893fa; background: #262c3a; }
 
 /* ---------- Viñeta de entrada ---------- */
 QFrame#inputWrapper { background: #171b25; }
@@ -150,3 +152,12 @@ QFrame#criticality[nivel="3"] { background: #3d2412; border: 1px solid #c2661d; 
 QFrame#bubbleBot QLabel#criticalityTitle[nivel="3"] { color: #ffa35c; }
 QFrame#criticality[nivel="4"] { background: #47171c; border: 1px solid #e5484d; }
 QFrame#bubbleBot QLabel#criticalityTitle[nivel="4"] { color: #ff9aa0; }
+/* modo guiado */
+QPushButton#btnGuiado { background: #1e2330; border: 1px solid #0893fa; border-radius: 10px; padding: 8px 14px; text-align: left; }
+QPushButton#btnGuiado:hover { background: #262c3a; }
+
+/* ---------- Visor de fuentes ---------- */
+QDialog#visorFuentes { background: #171b25; }
+QDialog#visorFuentes QPushButton { background: #2b313c; border: 1px solid #3a4250; border-radius: 6px; padding: 6px 12px; }
+QDialog#visorFuentes QPushButton:disabled { color: #7b8494; }
+QDialog#visorFuentes QScrollArea { border: 1px solid #2a303b; }

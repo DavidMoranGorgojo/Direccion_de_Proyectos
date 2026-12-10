@@ -1,6 +1,6 @@
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from models.source import Source
 from paths import icon
@@ -41,3 +41,8 @@ class SourceCard(QFrame):
             o.setObjectName("sourceObsolete")
             col.addWidget(o)
         row.addLayout(col, 1)
+
+        self.btn_ver = QPushButton("Ver")
+        self.btn_ver.setObjectName("btnVerFuente")
+        self.btn_ver.setToolTip("Abrir el documento con las frases usadas subrayadas")
+        row.addWidget(self.btn_ver)
