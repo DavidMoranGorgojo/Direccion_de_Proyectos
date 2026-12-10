@@ -64,6 +64,23 @@ class Visor(unittest.TestCase):
         self.assertEqual(v.posicion.text(), "Frase 2 de 2")
         self.assertTrue(v.aviso_obsoleto.isHidden())
 
+    def test_se_abre_ya_desplazado_a_la_frase_y_se_lee(self):
+        self.TEXTO = "Un nivel bajo persistente debe investigarse antes de continuar [1]."
+        with patch.object(documentos, "descargar",
+                          return_value=documentos.Descarga(True, pdf().tobytes())):
+            v = visor_fuentes.abrir_visor(None, self.fuente(), self.TEXTO, 1)
+            self.addCleanup(v.close)
+            v.resize(500, 220)
+            v.worker.wait(5000)
+        for _ in range(20):
+            _app.processEvents()
+        barra = v.scroll.verticalScrollBar()
+        al_abrir = barra.value()
+        v._desplazar()
+        self.assertEqual(al_abrir, barra.value())
+        self.assertGreater(al_abrir, 0)
+        self.assertEqual(v.objectName(), "visorFuentes")
+
     def test_avisa_si_esta_sustituido_o_la_version_no_coincide(self):
         v = self.abrir(self.fuente(obsoleto=True), documentos.Descarga(True, pdf().tobytes()))
         self.assertFalse(v.aviso_obsoleto.isHidden())

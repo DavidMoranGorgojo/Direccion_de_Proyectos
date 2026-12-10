@@ -95,6 +95,8 @@ class ProcedureWindow(QDialog):
     # ------------------------------------------------------------- carga
     def reiniciar(self) -> None:
         """Vuelve a la lista de procedimientos y la pide de nuevo."""
+        # Con otra petición en vuelo, su resultado ya no interesa: al llegar se pide la lista.
+        self._relistar = self._worker is not None
         self.parte = self._procedimiento = None
         self._sin_guardar = False
         self.pila.setCurrentIndex(0)
@@ -114,6 +116,10 @@ class ProcedureWindow(QDialog):
         worker, self._worker = self._worker, None
         if worker is not None:
             worker.wait()
+        if self._relistar:
+            self._relistar = False
+            self._consultar(self._on_lista, procedimientos.listar)
+            return False
         self.lista.setEnabled(True)
         self.estado.setText("" if res.ok else res.error)
         if res.sesion_caducada:

@@ -143,3 +143,9 @@ QLabel#ratingError { color: #ff8d97; font-size: 11px; }
 /* modo guiado */
 QPushButton#btnGuiado { background: #1e2330; border: 1px solid #0893fa; border-radius: 10px; padding: 8px 14px; text-align: left; }
 QPushButton#btnGuiado:hover { background: #262c3a; }
+
+/* ---------- Visor de fuentes ---------- */
+QDialog#visorFuentes { background: #171b25; }
+QDialog#visorFuentes QPushButton { background: #2b313c; border: 1px solid #3a4250; border-radius: 6px; padding: 6px 12px; }
+QDialog#visorFuentes QPushButton:disabled { color: #7b8494; }
+QDialog#visorFuentes QScrollArea { border: 1px solid #2a303b; }

@@ -296,6 +296,14 @@ class Interfaz(unittest.TestCase):
             self.win.close()
         pregunta.assert_not_called()
 
+    def test_reabrir_mientras_carga_vuelve_a_mostrar_la_lista(self):
+        self.win.lista.itemActivated.emit(self.win.lista.item(0))     # pide un procedimiento
+        self.win.reiniciar()                                          # y se reabre antes de que llegue
+        self._esperar()
+        self._esperar()
+        self.assertGreater(self.win.lista.count(), 0)
+        self.assertIs(self.win.pila.currentIndex(), 0)
+
     def test_sesion_caducada_se_avisa(self):
         caducada = procedimientos.Resultado(False, error=api.SESSION_EXPIRED, sesion_caducada=True)
         senales = []

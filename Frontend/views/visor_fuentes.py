@@ -39,6 +39,7 @@ class VisorFuentes(QDialog):
         self._imagenes: list[QImage] = []
         self.resaltado = None
         self.actual = 0
+        self.setObjectName("visorFuentes")
         self.setWindowTitle(f"[{numero}] {fuente.documento} · {fuente.seccion}")
         self.resize(940, 760)
 
@@ -167,6 +168,7 @@ class VisorFuentes(QDialog):
         else:
             pagina, y = self.resaltado.pagina, 0
         self._lista.activate()
+        self.hojas.resize(self.hojas.sizeHint())    # sin esto la barra aún no tiene recorrido al abrir
         arriba = self.paginas[pagina].mapTo(self.hojas, QPoint(0, 0)).y()
         self.scroll.verticalScrollBar().setValue(max(0, int(arriba + y)))
 
