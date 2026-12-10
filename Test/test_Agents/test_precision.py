@@ -70,6 +70,37 @@ class VerificadorConJuez(unittest.TestCase):
                 self.assertEqual(res["estado"], "error_verificacion")
 
 
+class SinAlegarSilencioSobreLaParada(unittest.TestCase):
+    """Con tres testigos se contestó «no se indica una condición de parada inmediata» y el documento
+    mandaba parar, en un apartado que no se había recuperado. Esa frase no se puede comprobar y
+    suena a permiso para seguir: se quita y se entrega el resto."""
+    responder = VerificadorConJuez.responder
+    CITA = " [HTM240-DTC-001@1.0_a]."
+    BASE = "Con tres testigos activos se exige un diagnóstico completo según HTM240-PRC-012"
+    EVIDENCIAS = [ev(texto="Con tres testigos activos se exige un diagnóstico completo según HTM240-PRC-012. "
+                           "Con TES-04 y TES-08 no siempre se exige detención inmediata.")]
+
+    def entregar(self, frase):
+        res, _ = self.responder([self.BASE + self.CITA + "\n\n" + frase + self.CITA], [APROBADO],
+                                self.EVIDENCIAS, "tres testigos, TES-04 y TES-08")
+        self.assertEqual(res["estado"], "respuesta")
+        self.assertIn("diagnóstico completo", res["texto"])
+        return res["texto"]
+
+    def test_se_quita_la_frase_y_se_entrega_el_resto(self):
+        for frase in ("No se indica en la documentación una condición de parada inmediata para esta combinación",
+                      "La documentación no especifica que haya que detener el vehículo",
+                      "No hay ninguna condición de parada para esta combinación",
+                      "Una parada inmediata no se menciona en la documentación"):
+            with self.subTest(frase=frase):
+                texto = self.entregar(frase)
+                self.assertNotIn("parada", texto)
+                self.assertNotIn("detener", texto)
+
+    def test_se_conserva_lo_que_el_fragmento_dice_sobre_detenerse(self):
+        frase = "Con TES-04 y TES-08 no siempre se exige detención inmediata"
+        self.assertIn(frase, self.entregar(frase))
+
 class SegundaOpinionDelJuez(unittest.TestCase):
     """El modelo rápido rechazaba conclusiones correctas («Hay avería» tras comparar con el rango).
     Lo que rechaza se revisa con el potente; solo se descarta lo que rechazan los dos."""

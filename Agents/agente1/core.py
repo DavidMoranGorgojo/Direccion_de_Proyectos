@@ -1648,6 +1648,27 @@ _RE_FALTA_DATO = re.compile(r"\bno\b.{0,40}\b(?:indica|especifica|recoge|mencion
                             r".{0,80}")
 
 
+# Decir que la documentación calla sobre detenerse no se puede comprobar con los fragmentos citados
+# (la orden puede estar en otro apartado) y suena a permiso para seguir circulando.
+_CALLA = (r"(?:\bno\b[^.]{0,30}\b(?:indica|especifica|menciona|establece|recoge|detalla|figura)\w*\b"
+          r"|\bno\s+(?:hay|existe)\b)")
+_PARADA = r"\b(?:parada|detencion|detener\w*)\b"
+_RE_SILENCIO_PARADA = re.compile(rf"{_CALLA}[^.]{{0,70}}{_PARADA}|{_PARADA}[^.]{{0,60}}{_CALLA}")
+
+
+def _sin_silencio_sobre_parada(texto: str) -> str:
+    """Quita esas frases y deja el resto de la respuesta."""
+    lineas = []
+    for linea in texto.split("\n"):
+        frases = re.split(r"(?<=[.!?])\s+", linea)
+        quedan = [f for f in frases if not _RE_SILENCIO_PARADA.search(_canonizar(_RE_CITA_BLOQUE.sub("", f)))]
+        if len(quedan) == len(frases):
+            lineas.append(linea)
+        elif quedan:
+            lineas.append(" ".join(quedan))
+    return "\n".join(lineas).strip()
+
+
 def _solo_declara_ausencia(oracion: str, estricto: bool) -> bool:
     """La frase solo dice que un dato no está en la documentación: no afirma nada verificable."""
     canonica = _canonizar(oracion)
@@ -1919,7 +1940,7 @@ def _redactar_respuesta_con_verificacion(
     kw_llm = {"modelo": agente.modelo_redactor, "rol": "potente"}
     respuesta_1 = agente._consultar_llm(mensajes_base, **kw_llm)
     if respuesta_1:
-        respuesta_1 = _expandir_alias(respuesta_1, evidencias)
+        respuesta_1 = _sin_silencio_sobre_parada(_expandir_alias(respuesta_1, evidencias))
     if not respuesta_1:
         diagnostico = getattr(agente, "ultimo_error_llm", None)
         res_ext = _respuesta_fallback_extractiva(pregunta, evidencias, agente, aviso_obsoleto, reintentos=0)
@@ -1990,7 +2011,7 @@ def _redactar_respuesta_con_verificacion(
 
     respuesta_2 = agente._consultar_llm(mensajes_reintento, **kw_llm)
     if respuesta_2:
-        respuesta_2 = _expandir_alias(respuesta_2, evidencias)
+        respuesta_2 = _sin_silencio_sobre_parada(_expandir_alias(respuesta_2, evidencias))
     if respuesta_2:
         check_2 = verificar_citas(respuesta_2, evidencias)
         check_2["respaldo_extractivo"] = _comprobar_respaldo(pregunta, respuesta_2, evidencias, agente)[0]
