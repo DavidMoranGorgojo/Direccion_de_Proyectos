@@ -71,9 +71,47 @@ def consultar_agente2_real(query: dict) -> dict:
     return recuperar_evidencias({**query, "texto_busqueda": texto, "filtros": filtros})
 
 
+CATALOGO_TTL_SECONDS = 300
+CATALOGO_REINTENTO_SECONDS = 60
+_catalogo_componentes: dict = {"codigos": None, "leido": 0.0, "fallo": None}
+_catalogo_lock = Lock()
+
+
+def codigos_componentes_catalogo() -> set | None:
+    """Códigos CMP del catálogo de componentes del índice activo (CTR-002), cacheados 5 min.
+
+    Devuelve None si el catálogo no se puede leer: el Agente 1 no bloquea la consulta y
+    deja que decida el Agente 2.
+    """
+    ahora = time.monotonic()
+    with _catalogo_lock:
+        if _catalogo_componentes["codigos"] is not None and ahora - _catalogo_componentes["leido"] < CATALOGO_TTL_SECONDS:
+            return _catalogo_componentes["codigos"]
+        fallo = _catalogo_componentes.get("fallo")
+        if fallo is not None and ahora - fallo < CATALOGO_REINTENTO_SECONDS:
+            return None   # tras un fallo no se reintenta en cada consulta
+    try:
+        from .Agent_2.src.clients.backend import BackendAPIClient
+        from .Agent_2.src.core import config as config_a2
+        cliente = BackendAPIClient(base_url=config_a2.BACKEND_BASE_URL, model_embeddings=config_a2.EMBEDDINGS_MODEL,
+                                   timeout=config_a2.REQUEST_TIMEOUT, connect_timeout=config_a2.CONNECT_TIMEOUT)
+        contenido = cliente.get_catalogo("componentes").get("contenido") or []
+        codigos = {str(c.get("codigo")).strip().upper() for c in contenido if isinstance(c, dict) and c.get("codigo")}
+    except Exception:
+        codigos = set()
+    with _catalogo_lock:
+        if not codigos:
+            _catalogo_componentes["fallo"] = ahora
+            return None
+        _catalogo_componentes.update(codigos=codigos, leido=ahora, fallo=None)
+    return codigos
+
+
 def _crear_agente(cid: str) -> Agente1:
     """Construye un Agente1 con fallback extractivo configurable y memoria restaurada."""
     agent = Agente1(conversacion_id=cid, fallback_extractivo=FALLBACK_EXTRACTIVO)
+    if USE_REAL_AGENT2 and recuperar_evidencias is not None:
+        agent.proveedor_catalogo_componentes = codigos_componentes_catalogo
     # CTR-007: Restauración automática de memoria desde Backend si existen turnos previos
     with suppress(Exception):
         from .agente1.cliente_backend import ClienteBackendAgentes

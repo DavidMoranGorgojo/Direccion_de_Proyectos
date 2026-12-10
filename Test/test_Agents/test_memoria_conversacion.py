@@ -16,7 +16,10 @@ def enviados(obj, n):
 
 def responder(obj, pregunta, **kw):
     res = obj.procesar_consulta(pregunta, **kw)
-    obj.finalizar_consulta()  # lo que hace el servicio al terminar un turno que no es aclaración
+    # Lo que hace el servicio al terminar un turno que no es aclaración: cierra y recuerda.
+    obj.finalizar_consulta()
+    if res["estado"] == "valida":
+        obj.recordar_intercambio(pregunta, "respuesta verificada")
     return res
 
 
@@ -54,14 +57,14 @@ class MemoriaDeConversacion(unittest.TestCase):
         obj.max_turnos = 2
         for i in range(8):
             responder(obj, f"pregunta {i}")
-        self.assertLessEqual(len(obj.memoria), 4)
-        self.assertEqual(obj.memoria[-2]["content"], "pregunta 7")
+        self.assertLessEqual(len(obj.historial), 4)
+        self.assertEqual(obj.historial[-2]["content"], "pregunta 7")
 
     def test_dos_aclaraciones_sin_resolver_empiezan_de_cero(self):
         obj = agente("¿Qué vehículo?", "¿Qué motor?", "¿Qué versión?")
         for _ in range(3):
             core.consultar_asistente("respuesta incompleta", obj)
-        self.assertEqual(obj.memoria, [])
+        self.assertEqual(obj.historial, [])
 
     def test_memoria_restaurada_del_backend_llega_al_modelo(self):
         obj = agente(Q2)
