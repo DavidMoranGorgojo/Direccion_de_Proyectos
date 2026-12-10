@@ -102,12 +102,21 @@ Con base de datos real aislada (`arsoft_test`), batería completa por rama:
 - **Clasificador: descartada.** El potente rechazaba como ajena «Tengo tres testigos encendidos a la vez» y convertía seguimientos sin contexto en «fuera de ámbito».
 - **Probado y descartado:** decir en el prompt que los testigos del cuadro son del sistema. No cambió nada en ese caso (sigue repreguntando) y la pasada (v15) salió 34/36.
 
+## 6b. Fallo de seguridad con tres testigos (parcialmente resuelto)
+
+- Se contestaba «no se indica una condición de parada inmediata»; ADV-001 §3-4 manda detener. La búsqueda traía §3 y no §4.
+- **Hecho:** esas frases se quitan de la respuesta (v18: CJ-02 36/36, 4,9/9,7 s).
+- **Pendiente:** contado en dos turnos, la respuesta ya no dice nada falso pero tampoco dice que se detenga (sí al preguntar «¿puedo seguir circulando?»). Falta que la búsqueda traiga §4.
+- **Descartado (v17):** reglas nuevas en los prompts de redactor y juez, y conservar la situación en el texto de búsqueda de los seguimientos. Empeoraba DEV y tiempos (6,7/13,8 s).
+- Otros fallos vistos y sin arreglar: HTM-0505 a veces presenta la causa de un caso antiguo como la documentada; «¿Cuánto cuesta la bomba auxiliar A?» se rechaza como fuera de ámbito.
+- Grupo reservado puntuado el 10-12 con v16: 19/21 turnos, 1 incompleto, 1 sin respuesta. Sus respuestas ya se han leído.
+
 ## 7. Falta por hacer (en orden)
 
 1. Integrar las ramas en las tres conjuntas, pasar los tests y la revisión con Haiku.
 2. Arreglar los 3 tests de integración que vienen de antes.
 3. **Probar en la app:** voz (ya existía, `Frontend/services/speech.py`), pulgares, emoji de usuario, citas numeradas y las seis pantallas nuevas. Ojo: `arrancar.sh` copia solo `mejoras-agentes`; para probar funcionalidades hay que ajustarlo a la rama conjunta.
-4. Puntuar el grupo reservado.
+4. Resolver lo pendiente del apartado 6b.
 5. Revisar tiempos frente a la especificación (25 s / 10 s) y ajustar los 210 s.
 6. Valorar PR #79 y decidir cómo subir.
 7. **Despliegue local / on-prem:** al final (el Agente 1 ya admite Ollama; falta medir la precisión).
