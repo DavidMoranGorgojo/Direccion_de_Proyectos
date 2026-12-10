@@ -10,12 +10,14 @@ from PySide6.QtWidgets import (QLabel, QListWidget, QListWidgetItem, QMainWindow
 from components.chat_message import ChatMessage
 from components.conversation_item import ConversationItem
 from models.conversation import Conversation
+from models.criticality import de_conversacion
 from models.dates import parse
 from models.message import ROLE_USER, Message
 from models.response import Response
 from paths import UI_FILE, icon, image
 from services import api
 from services.speech import MAX_AUDIO_BYTES, TranscriptionWorker
+from views.vehicle_panel import install_vehicle_panel
 
 MAX_BUBBLE_RATIO = 0.80
 MAX_BUBBLE_PX = 780
@@ -67,6 +69,7 @@ class MainWindow(QMainWindow):
                                  '<span style="font-size:11px; color:#b7d3df;">by ARSOFT</span>')
         self.user_label.setText(f"👤 {username}")
         self.btn_logout.clicked.connect(self._logout)
+        self.vehicle_panel = install_vehicle_panel(self)
 
         # iconos + modo
         self.btn_new.setIcon(QIcon(icon("plus.svg")))
@@ -344,7 +347,7 @@ class MainWindow(QMainWindow):
             self._empty = None
 
     def _add_bubble(self, m: Message) -> ChatMessage:
-        row = ChatMessage(m)
+        row = ChatMessage(m, criticidad=de_conversacion(self.current.messages, m))
         if row.btn_up is not None:                # respuesta valorable (estado "respuesta" con trace_id)
             row.rating_requested.connect(lambda util, r=row, msg=m: self._rate(r, msg, util))
         self._insert_row(row)
