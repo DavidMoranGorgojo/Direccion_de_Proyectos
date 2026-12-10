@@ -270,6 +270,13 @@ class Busqueda(unittest.TestCase):
         self.assertEqual(enviadas[1]["filtros"]["tipo_documento"], "boletin")
         self.assertEqual([e["chunk_id"] for e in res["evidencias"]], ["a", "b"])
 
+    def test_si_se_habla_de_testigos_se_traen_los_criterios_de_parada(self):
+        principal = {"estado": "suficiente", "evidencias": [ev("a")]}
+        criterios = {"estado": "suficiente", "evidencias": [ev("a"), ev("parar", documento="HTM240-ADV-001")]}
+        enviadas, res = self.consultar("tengo encendidos tres testigos", respuestas=[principal, criterios])
+        self.assertIn("detener el vehículo", enviadas[1]["texto_busqueda"])
+        self.assertEqual([e["chunk_id"] for e in res["evidencias"]], ["a", "parar"])
+
     def test_la_version_de_un_documento_no_es_la_del_vehiculo(self):
         enviadas, _ = self.consultar("¿Qué fija HTM240-PRC-003 versión 1.0?", "V1.0")
         self.assertIsNone(enviadas[0]["filtros"]["version"])

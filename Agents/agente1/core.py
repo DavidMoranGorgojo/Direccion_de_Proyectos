@@ -1083,6 +1083,13 @@ class Agente1:
                 opciones = {**opciones, "top_k": FRAGMENTOS_POR_CONSULTA}
             query_dict["opciones"] = opciones
 
+            # Si contesta a una repregunta nuestra, se busca también con lo que dijo antes: es la misma
+            # consulta («tres testigos encendidos» + «el de batería…»).
+            if self._inicio_pendiente is not None and isinstance(query_dict.get("texto_busqueda"), str):
+                dicho = [str(m.get("content", "")) for m in self.historial[self._inicio_pendiente:]
+                         if m.get("role") == "user"]
+                query_dict["texto_busqueda"] = " ".join([*dicho, query_dict["texto_busqueda"]]).strip()
+
             # Validar esquema contractual CTR-004
             es_valido, error_val, query_validado = validar_esquema_query_json(query_dict)
             if not es_valido:

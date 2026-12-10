@@ -41,6 +41,10 @@ FALLBACK_EXTRACTIVO = os.getenv("ARSOFT_FALLBACK_EXTRACTIVO", "0").lower() in ("
 # el proceso (dos consultas nada más arrancar). Hay una sola GPU, así que no se pierde nada.
 _bloqueo_modelos = Lock()
 BOLETINES_POR_CONSULTA = 3
+# La orden de detener el vehículo está en un apartado distinto del de cada testigo o combinación.
+_RE_HABLA_DE_TESTIGOS = re.compile(r"\b(?:testigos?|chivatos?|pilotos?|TES-?\d+)\b", re.IGNORECASE)
+BUSQUEDA_CRITERIOS_PARADA = ("Testigos: acciones inmediatas recomendadas por nivel de urgencia, "
+                             "cuándo detener el vehículo")
 _RE_DOCUMENTO = re.compile(r"\bHTM240-[A-Z]{3}-\d{3}\b", re.IGNORECASE)
 
 
@@ -102,6 +106,14 @@ def consultar_agente2_real(query: dict) -> dict:
             respuesta = {**respuesta, "evidencias": list(respuesta.get("evidencias") or []) + nuevas}
             if respuesta.get("estado") in ("sin_evidencia", "insuficiente"):
                 respuesta["estado"] = "suficiente"
+    if _RE_HABLA_DE_TESTIGOS.search(texto) and respuesta.get("estado") != "error":
+        extra = _recuperar({**consulta, "texto_busqueda": BUSQUEDA_CRITERIOS_PARADA,
+                            "filtros": {**filtros, "version": None, "tipo_documento": None},
+                            "opciones": {**opciones, "inferir_filtros": [], "top_k": BOLETINES_POR_CONSULTA}})
+        presentes = {e["chunk_id"] for e in respuesta.get("evidencias") or []}
+        nuevas = [e for e in (extra.get("evidencias") or [])[:BOLETINES_POR_CONSULTA] if e["chunk_id"] not in presentes]
+        if nuevas:
+            respuesta = {**respuesta, "evidencias": list(respuesta.get("evidencias") or []) + nuevas}
     # Con doce fragmentos casi siempre hay varios componentes o versiones: el redactor los
     # distingue por la cita, en vez de preguntar al técnico antes de contestar.
     if respuesta.get("estado") == "ambiguo":
