@@ -19,7 +19,9 @@ import time
 import uuid
 import logging
 import math
+import threading
 import unicodedata
+from collections import OrderedDict
 from contextlib import contextmanager
 import urllib.request
 import urllib.error
@@ -54,6 +56,7 @@ try:
         TimeoutClusterError,
         ModeloNoValidoError,
         resolver_api_key,
+        cluster_solicitado,
     )
 except ImportError:
     try:
@@ -67,9 +70,11 @@ except ImportError:
             TimeoutClusterError,
             ModeloNoValidoError,
             resolver_api_key,
+            cluster_solicitado,
         )
     except ImportError:
         ClienteClusterLegio = None
+        cluster_solicitado = None
 
 # ============================================================================
 # 1. ESQUEMA FORMAL DEL QUERY JSON (CTR-004)
@@ -422,9 +427,13 @@ class Agente1:
         self.base_url = base_url
         self.max_turnos = max_turnos
         self.conversacion_id = conversacion_id
-        self.timeout_s = float(timeout_s if timeout_s is not None else os.environ.get("OLLAMA_TIMEOUT_S", "10"))
+        # Presupuesto LLM del turno: con Legio manda LLM_TIMEOUT_S; si no, OLLAMA_TIMEOUT_S.
+        timeout_env = os.environ.get("OLLAMA_TIMEOUT_S", "10")
+        if cluster_solicitado is not None and cluster_solicitado(base_url) and os.environ.get("LLM_TIMEOUT_S"):
+            timeout_env = os.environ["LLM_TIMEOUT_S"]
+        self.timeout_s = float(timeout_s if timeout_s is not None else timeout_env)
         if not math.isfinite(self.timeout_s) or self.timeout_s <= 0:
-            raise ValueError("OLLAMA_TIMEOUT_S debe ser un número positivo y finito")
+            raise ValueError("LLM_TIMEOUT_S / OLLAMA_TIMEOUT_S debe ser un número positivo y finito")
         self.cliente = OpenAI(base_url=base_url, api_key="ollama", timeout=self.timeout_s,
                               max_retries=0) if OpenAI else None
         self.historial: List[Dict[str, str]] = []
@@ -437,7 +446,7 @@ class Agente1:
         self._query_pendiente = None
         self._deadline_llm = None
         self.cliente_backend = cliente_backend
-        if self.cliente_backend is None and (os.environ.get("ARSOFT_BACKEND_URL") or os.environ.get("ARSOFT_SERVICE_TOKEN")):
+        if self.cliente_backend is None and (os.environ.get("BACKEND_URL") or os.environ.get("ARSOFT_SERVICE_TOKEN")):
             try:
                 from .cliente_backend import ClienteBackendAgentes
                 self.cliente_backend = ClienteBackendAgentes()
@@ -451,12 +460,7 @@ class Agente1:
             self.modelo_redactor = getattr(self.cliente_cluster, "modelo_potente", "potente")
             self.base_url = getattr(self.cliente_cluster, "base_url", "http://localhost:4000/v1")
         elif ClienteClusterLegio is not None:
-            activar_cluster = (
-                os.environ.get("LLM_PROVIDER", "").lower() in ("cluster", "legio")
-                or "4000" in str(base_url)
-                or os.environ.get("LLM_BASE_URL", "").startswith("http://localhost:4000")
-            )
-            if activar_cluster:
+            if cluster_solicitado(base_url):
                 try:
                     c_url = base_url if "4000" in str(base_url) else None
                     self.cliente_cluster = ClienteClusterLegio(
@@ -500,6 +504,8 @@ class Agente1:
             except Exception as e:
                 logger.warning(f"No se pudo instanciar ClienteBackendAgentes para CTR-007: {e}")
                 return 0
+        # Una sola lectura de GET /chats/{id} por sesión, aunque el chat esté vacío o falle.
+        self._memoria_restaurada = True
         try:
             mensajes = cliente_backend.obtener_historial(self.conversacion_id, limit=limit)
         except Exception as e:
@@ -1429,10 +1435,24 @@ def _redactar_respuesta_con_verificacion(
     }
 
 
+_trace_ids_auditados: "OrderedDict[str, None]" = OrderedDict()
+_MAX_TRACE_IDS_AUDITADOS = 4096
+_lock_auditoria = threading.Lock()
+
+
 def registrar_turno_auditoria(datos: Dict[str, Any]):
     """
     A1-08: Guarda auditoría por turno en archivo JSONL. Tolerante a fallos.
+    Idempotente por trace_id dentro del proceso: un mismo turno no se escribe dos veces.
     """
+    trace_id = datos.get("trace_id")
+    if trace_id:
+        with _lock_auditoria:
+            if trace_id in _trace_ids_auditados:
+                return
+            _trace_ids_auditados[trace_id] = None
+            if len(_trace_ids_auditados) > _MAX_TRACE_IDS_AUDITADOS:
+                _trace_ids_auditados.popitem(last=False)
     try:
         ruta = os.getenv("ARSOFT_AUDIT_PATH", "agente1_registros.jsonl")
         directorio = os.path.dirname(ruta)
@@ -1785,14 +1805,8 @@ def _ejecutar_turno(pregunta: str, agente: Agente1, agente2, nueva_consulta: boo
                               "estado_agente2": respuesta_a2["estado"] if respuesta_a2 is not None else None,
                               "fuentes": [f["chunk_id"] for f in fuentes],
                               "latencia_ms": int((time.monotonic() - inicio) * 1000)}
+    # CTR-003: la consulta la registra Backend en POST /consulta; aquí solo la auditoría técnica.
     registrar_turno_auditoria(datos_auditoria)
-
-    # CTR-003: Sincronización automática con Backend (POST /registros) si el agente está conectado
-    if getattr(agente, "cliente_backend", None) is not None:
-        try:
-            agente.cliente_backend.registrar_turno(datos_auditoria)
-        except Exception as exc:
-            logger.debug("CTR-003: No se pudo registrar turno en Backend: %s", exc)
     return {"resultado_agente1": resultado, "respuesta_agente2": respuesta_a2,
             "decision": final["estado"], "respuesta_final": final, "respuesta_ctr001": respuesta}
 
