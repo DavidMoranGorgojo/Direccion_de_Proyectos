@@ -363,6 +363,10 @@ class PreprocesadorAutomocion:
 # ============================================================================
 # 3. PROMPT DEL SISTEMA CON FEW-SHOTS (CTR-004)
 # ============================================================================
+# Medido con las 40 preguntas de CJ-02 (10-12-2026): el documento esperado llegaba al redactor
+# en 18 de 36 con 3 fragmentos y umbral 0,45, y en 24 de 36 con 8 sin umbral.
+FRAGMENTOS_POR_CONSULTA = 8
+
 SYSTEM_PROMPT_AGENTE1 = """
 Eres el Agente 1 de un asistente de taller que solo trata UN sistema: la gestión térmica
 ThermoDrive HTM-240 de un vehículo híbrido (circuitos de motor CIR-01, batería CIR-02 y
@@ -1034,8 +1038,11 @@ class Agente1:
                 query_dict["texto_busqueda"] = " ".join([texto_busq] + faltan)
             query_dict["filtros"] = filtros
 
-            if "opciones" not in query_dict:
-                query_dict["opciones"] = {"top_k": 3, "incluir_obsoletos": True}
+            # El número de fragmentos lo fija el sistema, no el modelo.
+            opciones = query_dict.get("opciones")
+            opciones = dict(opciones) if isinstance(opciones, dict) else {"incluir_obsoletos": True}
+            opciones["top_k"] = FRAGMENTOS_POR_CONSULTA
+            query_dict["opciones"] = opciones
 
             # Validar esquema contractual CTR-004
             es_valido, error_val, query_validado = validar_esquema_query_json(query_dict)

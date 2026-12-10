@@ -39,6 +39,9 @@ From: pytorch/pytorch@sha256:c8268a92a69bd500f8be0e665b2630ee006dadaf7bfbc242491
     export PYTHONPATH=/opt/arsoft
     export HF_HOME=/models/huggingface
     export ARSOFT_AUDIT_PATH=/models/state/agente1_registros.jsonl
+    # Sin umbral en el reranker: puntúa muy bajo fichas exactas (un código HTM, 0,097) y el
+    # redactor ya se abstiene si ningún fragmento contesta. Medido con CJ-02 (10-12-2026).
+    export AGENT2_RERANK_THRESHOLD="${AGENT2_RERANK_THRESHOLD:-0.0}"
 
 %runscript
     cd /opt/arsoft
