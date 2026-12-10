@@ -102,14 +102,13 @@ Con base de datos real aislada (`arsoft_test`), batería completa por rama:
 - **Clasificador: descartada.** El potente rechazaba como ajena «Tengo tres testigos encendidos a la vez» y convertía seguimientos sin contexto en «fuera de ámbito».
 - **Probado y descartado:** decir en el prompt que los testigos del cuadro son del sistema. No cambió nada en ese caso (sigue repreguntando) y la pasada (v15) salió 34/36.
 
-## 6b. Fallo de seguridad con tres testigos (parcialmente resuelto)
+## 6b. Seguridad y verificador (resuelto el 10-12)
 
-- Se contestaba «no se indica una condición de parada inmediata»; ADV-001 §3-4 manda detener. La búsqueda traía §3 y no §4.
-- **Hecho:** esas frases se quitan de la respuesta (v18: CJ-02 36/36, 4,9/9,7 s).
-- **Pendiente:** contado en dos turnos, la respuesta ya no dice nada falso pero tampoco dice que se detenga (sí al preguntar «¿puedo seguir circulando?»). Falta que la búsqueda traiga §4.
-- **Descartado (v17):** reglas nuevas en los prompts de redactor y juez, y conservar la situación en el texto de búsqueda de los seguimientos. Empeoraba DEV y tiempos (6,7/13,8 s).
-- Otros fallos vistos y sin arreglar: HTM-0505 a veces presenta la causa de un caso antiguo como la documentada; «¿Cuánto cuesta la bomba auxiliar A?» se rechaza como fuera de ámbito.
-- Grupo reservado puntuado el 10-12 con v16: 19/21 turnos, 1 incompleto, 1 sin respuesta. Sus respuestas ya se han leído.
+- **Tres testigos (v20):** la búsqueda tras una repregunta arrastra lo dicho antes, y al hablar de testigos se traen los criterios de parada. 15/15 situaciones de seguridad correctas; CJ-02 36/36, 4,7/10,8 s.
+- **Huecos del verificador (v19):** órdenes pegadas a «no indicado», dispensas sin apoyo y cifras respaldadas por el número de página.
+- **Descartado (v17):** reglas nuevas en los prompts. Empeoraba DEV y tiempos.
+- **Sin arreglar:** HTM-0505 a veces presenta la causa de un caso antiguo como la documentada; «¿Cuánto cuesta la bomba auxiliar A?» se rechaza como fuera de ámbito; reservado: «¿cuándo sé que está bien purgado?» acaba a veces en error.
+- Las ramas conjuntas `feat/diagnostico`, `feat/documentos` y `feat/gestion` ya existen. La incidencia la resuelve su autor (el admin solo si el autor se borró).
 
 ## 7. Falta por hacer (en orden)
 
