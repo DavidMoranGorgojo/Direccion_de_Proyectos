@@ -10,10 +10,10 @@ CONFORME, NO_CONFORME, INCOMPLETO = "Conforme", "No conforme", "Incompleto"
 RESULTADOS = (CONFORME, NO_CONFORME, INCOMPLETO)
 VERSIONES_VEHICULO = ("V1.0", "V1.1", "V2.0")
 
-SECCIONES_ANTES = ("Aplicabilidad", "Perfil autorizado", "Riesgos", "Equipos de protección individual",
+SECCIONES_ANTES = ("Objetivo", "Aplicabilidad", "Perfil autorizado", "Riesgos", "Equipos de protección individual",
                    "Herramientas necesarias", "Condiciones previas")
 SECCIONES_DESPUES = ("Valores esperados", "Criterios de aceptación", "Acción si el resultado no es correcto",
-                     "Verificación final")
+                     "Verificación final", "Documentos relacionados")
 
 
 @dataclass

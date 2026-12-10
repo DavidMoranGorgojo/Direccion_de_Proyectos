@@ -98,6 +98,13 @@ class ReglasDelParte(unittest.TestCase):
                          "Sustituir la bomba.", "Repetir la medición."):
             self.assertIn(esperado, texto)
 
+    def test_el_parte_incluye_objetivo_y_documentos_relacionados(self):
+        pro = {**PROCEDIMIENTO, "secciones": {**PROCEDIMIENTO["secciones"], "Objetivo": "Comprobar la bomba.",
+                                              "Documentos relacionados": "HTM240-PRC-004"}}
+        texto = modelo.Parte(pro, "demo", "V2.0", INICIO).texto()
+        self.assertIn("Comprobar la bomba.", texto)
+        self.assertIn("HTM240-PRC-004", texto)
+
     def test_guardar_no_pisa_otro_parte(self):
         with tempfile.TemporaryDirectory() as carpeta:
             p = parte_nuevo()
@@ -272,6 +279,22 @@ class Interfaz(unittest.TestCase):
         self.assertFalse(self.win.isVisible())
         [guardado] = self.carpeta.iterdir()
         self.assertIn("Resultado: Incompleto", guardado.read_text(encoding="utf-8"))
+
+    def test_si_el_parte_no_se_guardo_no_se_cierra_sin_preguntar(self):
+        self._empezar()
+        self.win.resultado.setCurrentText(modelo.INCOMPLETO)
+        with patch.object(modelo, "guardar", side_effect=OSError("disco")), \
+                patch.object(self.QMessageBox, "warning"):
+            self.win.btn_finalizar.click()
+        self.win.show()
+        with patch.object(self.QMessageBox, "question", return_value=self.QMessageBox.No) as pregunta:
+            self.win.close()
+        pregunta.assert_called_once()
+        self.assertTrue(self.win.isVisible())
+        self.win.exportar(str(self.carpeta / "rescatado.txt"))
+        with patch.object(self.QMessageBox, "question") as pregunta:
+            self.win.close()
+        pregunta.assert_not_called()
 
     def test_sesion_caducada_se_avisa(self):
         caducada = procedimientos.Resultado(False, error=api.SESSION_EXPIRED, sesion_caducada=True)

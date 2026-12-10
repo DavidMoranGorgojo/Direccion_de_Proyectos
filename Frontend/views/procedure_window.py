@@ -96,6 +96,7 @@ class ProcedureWindow(QDialog):
     def reiniciar(self) -> None:
         """Vuelve a la lista de procedimientos y la pide de nuevo."""
         self.parte = self._procedimiento = None
+        self._sin_guardar = False
         self.pila.setCurrentIndex(0)
         self.lista.clear()
         self._consultar(self._on_lista, procedimientos.listar)
@@ -256,6 +257,7 @@ class ProcedureWindow(QDialog):
             QMessageBox.warning(self, "Parte de intervención", str(e))
             return
         guardado = self._guardar()
+        self._sin_guardar = guardado is None
         lay = self._pagina(self._pagina_parte)
         lay.addWidget(_etiqueta("Parte de intervención", "titulo"))
         lay.addWidget(_etiqueta(f"Guardado en {guardado}" if guardado else
@@ -299,6 +301,7 @@ class ProcedureWindow(QDialog):
         except OSError as e:
             QMessageBox.warning(self, "Exportar parte", f"No se ha podido exportar: {e}")
             return
+        self._sin_guardar = False
         self.estado.setText(f"Exportado a {ruta}")
 
     # ------------------------------------------------------------- cierre
@@ -317,6 +320,10 @@ class ProcedureWindow(QDialog):
             self._guardar()
 
     def _puede_cerrar(self) -> bool:
+        if self.parte is not None and self._sin_guardar:
+            return QMessageBox.question(
+                self, "Parte sin guardar", "El parte no se ha guardado ni exportado. ¿Cerrar y perderlo?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
         if not self._a_medias():
             return True
         respuesta = QMessageBox.question(
