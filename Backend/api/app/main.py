@@ -22,6 +22,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from .conocimiento import router as knowledge
 from .historial import ConversacionAjena, guardar_turno, reservar_chat
 from .historial import router as historial
+from .incidencias import router as incidencias
 from . import limite_consultas
 from .links import connect, service_access, service_headers
 from .registro import registrar
@@ -62,6 +63,7 @@ app.include_router(knowledge)
 app.include_router(crear_router_vectorial(connect, service_access))  # POST /conocimiento/vectorial (CTR-002)
 app.include_router(sesiones)
 app.include_router(historial)
+app.include_router(incidencias)
 app.include_router(registro)
 app.include_router(valoracion)  # POST /valoracion (CTR-001)
 

@@ -137,3 +137,16 @@ QPushButton#btnRate:hover { background: #262c3a; }
 QPushButton#btnRate:checked { background: #12324a; border: 1px solid #0893fa; }
 QPushButton#btnRate:disabled { opacity: 0.6; }
 QLabel#ratingError { color: #ff8d97; font-size: 11px; }
+
+/* ---------- Incidencias ---------- */
+QPushButton#btnEscalate, QPushButton#btnIncidents { background: #2b313c; border: 1px solid #3a4250; border-radius: 8px; padding: 5px 12px; font-size: 12px; }
+QPushButton#btnEscalate:hover, QPushButton#btnIncidents:hover { border: 1px solid #0893fa; }
+QPushButton#btnEscalate:disabled { color: #7b8494; }
+QWidget#incidentsWindow { background: #171b25; }
+QWidget#incidentsWindow QPlainTextEdit, QWidget#incidentsWindow QListWidget { background: #1e2330; border: 1px solid #2a303b; border-radius: 8px; padding: 4px; }
+QWidget#incidentsWindow QListWidget::item { padding: 6px; }
+QWidget#incidentsWindow QListWidget::item:selected { background: #212836; border: 1px solid #0893fa; }
+QWidget#incidentsWindow QPushButton, QWidget#incidentsWindow QComboBox { background: #2b313c; border: 1px solid #3a4250; border-radius: 6px; padding: 6px 12px; }
+QWidget#incidentsWindow QPushButton:hover { border: 1px solid #0893fa; }
+QWidget#incidentsWindow QPushButton:disabled { color: #7b8494; }
+QComboBox QAbstractItemView { background: #1e2330; color: #e6e8ec; }
