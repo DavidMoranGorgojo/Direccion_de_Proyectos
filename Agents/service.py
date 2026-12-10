@@ -7,7 +7,7 @@ import time
 from collections import OrderedDict
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
-from threading import Lock, Thread
+from threading import Lock
 from typing import Annotated
 from uuid import uuid4
 
@@ -194,9 +194,6 @@ async def cleanup_sessions() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     task = asyncio.create_task(cleanup_sessions())
-    if USE_REAL_AGENT2 and recuperar_evidencias is not None:
-        # Carga BGE-M3 y el reranker al arrancar: la primera consulta tardaba 30-40 s.
-        Thread(target=_salud_agente2, daemon=True).start()
     try:
         yield
     finally:
