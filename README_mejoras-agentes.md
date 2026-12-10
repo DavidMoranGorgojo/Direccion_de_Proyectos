@@ -118,7 +118,7 @@ nuevas en la aplicación real, manejada por script (Backend de cada rama contra 
 1. **Probar a mano** la voz (micrófono) y dar un repaso visual a las pantallas.
 2. ~~Tests de integración~~: arreglados (el modelo falso copiaba la cabecera de la evidencia; y `test_conexion_real` dejaba el límite del Backend en 1,5 s). Batería con base de datos: 1474 pasan, 0 fallan.
 3. Revisar tiempos frente a la especificación (25 s / 10 s) y ajustar los 210 s.
-4. Valorar PR #79 y decidir cómo subir.
+4. Decidir cómo subir. PR (10-12): #78 y #80 estaban incluidas y #79 adaptada en lo necesario (versión del vehículo), las tres ya cerradas. La #76 está fusionada en local y sigue abierta en GitHub: no se ha aceptado. No borrar las ramas remotas de esas PR hasta subir `mejoras-agentes`.
 5. **Despliegue local / on-prem:** al final (el Agente 1 ya admite Ollama; falta medir la precisión).
 6. Descartadas o aparcadas: multilingüe y reconocimiento de testigos por imagen.
 
