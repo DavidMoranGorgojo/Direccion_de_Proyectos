@@ -247,13 +247,15 @@ active_index="$(APPTAINERENV_PGPASSWORD="$POSTGRES_PASSWORD" apptainer exec --cl
 marker="$STATE/ingesta/.corpus.sha256"
 if (( pdf_found )) && [[ "$INGESTA_MODE" != "nunca" ]]; then
   corpus_hash="$(find "$MANUALES" -type f -iname '*.pdf' -print0 | sort -z | xargs -0 -r sha256sum | sha256sum | awk '{print $1}')"
-  fingerprint="${corpus_hash}:excluir-sustituidos-v1"
+  # Los documentos sustituidos se indexan marcados como obsoletos: solo se usan si el técnico
+  # pregunta por ellos o siguen vigentes para su versión (PRC-003 v1.0 en V1.0).
+  fingerprint="${corpus_hash}:incluir-sustituidos-v1"
   previous=""
   [[ -f "$marker" ]] && previous="$(cat "$marker")"
   if [[ "$INGESTA_MODE" == "siempre" || "$fingerprint" != "$previous" || "$active_index" != "t" ]]; then
     log "Ejecutando ingesta de los PDF encontrados en $MANUALES."
     ARSOFT_LOCAL_ENV="$ENV_FILE" ARSOFT_IMAGES_DIR="$IMAGES" ARSOFT_STATE_DIR="$STATE" \
-      ARSOFT_MANUALES_DIR="$MANUALES" bash "$HERE/run-ingesta.sh"
+      ARSOFT_MANUALES_DIR="$MANUALES" bash "$HERE/run-ingesta.sh" --cargar --incluir-sustituidos
     printf '%s\n' "$fingerprint" > "$marker"
   else
     log "Los PDF no han cambiado; se conserva la ingesta existente."

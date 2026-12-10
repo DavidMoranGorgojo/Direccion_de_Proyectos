@@ -393,6 +393,10 @@ Elige UNA de estas tres salidas:
    -> Responde con una sola pregunta breve en texto plano sobre el dato que falta
       (versión, componente, código o síntoma).
 
+Si ya preguntaste y el técnico responde con una pieza, un circuito o un síntoma («el motor»,
+«la batería»), únelo a lo que dijo antes y es VÁLIDA: no vuelvas a preguntar. Nunca contestes
+repitiendo la pregunta del técnico.
+
 3. INVÁLIDA: no trata del sistema térmico (aire acondicionado de cabina, aceite del motor,
    ruedas, neumáticos, temas generales).
    -> Responde exactamente la palabra: INVALIDA
@@ -433,6 +437,8 @@ CONVERSACIÓN PREVIA: los mensajes anteriores son la conversación con el técni
 - Si la consulta actual es un seguimiento («¿Y su tolerancia?», «¿y en la V1.1?»), complétala con
   el componente, códigos y versión ya mencionados y genera el JSON VÁLIDO; no repreguntes datos que
   ya constan en la conversación.
+- «¿Y eso cómo se arregla?», «¿dónde está ese componente?» o «¿qué compruebo primero?» son
+  seguimientos VÁLIDOS: escribe en texto_busqueda el componente o código del que se hablaba.
 - Si la consulta es independiente, ignora la conversación previa y no arrastres sus filtros.
 """
 
@@ -1368,8 +1374,9 @@ La respuesta se verifica automáticamente frase a frase.
 CÓMO RESPONDER:
 1. Contesta primero y directamente lo que se pregunta, con todos los datos pedidos (valores,
    componentes, pasos o condiciones). No copies fichas enteras ni añadas lo que no se pide.
-   Si hay que comparar una medida, un kilometraje o un tiempo con un límite, compara las cifras
-   antes de escribir el «sí» o el «no», y que la primera frase coincida con esa comparación.
+   No empieces por «Sí» ni «No». Si hay que comparar una medida, un kilometraje o un tiempo con
+   un límite, escribe primero el límite o rango, después el dato del técnico y al final la
+   conclusión (correcto, avería, fuera de plazo…).
 2. Si la consulta indica una versión del vehículo, usa lo que aplique a esa versión. Si un
    boletín (BOL) corrige un manual, plan, catálogo o procedimiento, prevalece el boletín.
 3. Si el dato cambia según la versión y no se ha indicado, da cada valor con su versión y
@@ -1677,7 +1684,8 @@ def verificar_respaldo_extractivo(texto: str, evidencias: list, pregunta: Option
     return correcto and afirmaciones > 0
 
 
-def _juzgar(pregunta: str, afirmaciones: list, evidencias: list, agente: "Agente1") -> Optional[list]:
+def _juzgar(pregunta: str, afirmaciones: list, evidencias: list, agente: "Agente1",
+            previa: str = "") -> Optional[list]:
     """Pide al modelo rápido las afirmaciones sin respaldo. None si no contesta como se pide."""
     por_id = {e["chunk_id"]: e for e in evidencias}
     citados = list(dict.fromkeys(cid for _, ids in afirmaciones for cid in ids))
@@ -1685,7 +1693,7 @@ def _juzgar(pregunta: str, afirmaciones: list, evidencias: list, agente: "Agente
                              for cid in citados)
     lista = "\n".join(f"{n}. {frase} [{', '.join(ids)}]" for n, (frase, ids) in enumerate(afirmaciones, 1))
     mensajes = [{"role": "system", "content": PROMPT_JUEZ},
-                {"role": "user", "content": f"CONSULTA: {pregunta}\n\n{fragmentos}\n\nAFIRMACIONES:\n{lista}"}]
+                {"role": "user", "content": f"{previa}CONSULTA: {pregunta}\n\n{fragmentos}\n\nAFIRMACIONES:\n{lista}"}]
     deadline = agente._deadline_llm or (time.monotonic() + agente.timeout_s)
     try:
         salida = agente._consultar_cluster(mensajes, "rapido", deadline)
@@ -1698,14 +1706,31 @@ def _juzgar(pregunta: str, afirmaciones: list, evidencias: list, agente: "Agente
         return None
 
 
+def _conversacion_previa(agente: "Agente1") -> tuple:
+    """(bloque para el modelo, lo que dijo el técnico) de los dos últimos intercambios."""
+    historial = [m for m in (getattr(agente, "historial", None) or [])[-4:] if isinstance(m, dict)]
+    if not historial:
+        return "", ""
+    nombres = {"user": "Técnico", "assistant": "Asistente"}
+    # Sin los identificadores de cita: el redactor no debe copiar fragmentos de turnos anteriores.
+    bloque = "\n".join(f"{nombres.get(m.get('role'), 'Técnico')}: "
+                       f"{re.sub(r'\s*\[[^\[\]]*@[^\[\]]*\]', '', str(m.get('content', '')))}" for m in historial)
+    del_tecnico = " ".join(str(m.get("content", "")) for m in historial if m.get("role") == "user")
+    return ("CONVERSACIÓN PREVIA (solo para entender la consulta, no es evidencia; ignórala si la "
+            f"consulta no depende de ella):\n{bloque}\n\n"), del_tecnico
+
+
 def _comprobar_respaldo(pregunta: str, texto: str, evidencias: list, agente: "Agente1") -> tuple:
     """(respaldada, frases rechazadas). Sin juez, solo las reglas deterministas."""
     if not getattr(agente, "juez", False):
         return verificar_respaldo_extractivo(texto, evidencias), []
     afirmaciones: list = []
-    if not verificar_respaldo_extractivo(texto, evidencias, pregunta, afirmaciones):
+    previa, del_tecnico = _conversacion_previa(agente)
+    # Las cifras que dio el técnico antes son datos de su caso; las del asistente no cuentan.
+    datos = f"{del_tecnico} {pregunta}".strip()
+    if not verificar_respaldo_extractivo(texto, evidencias, datos, afirmaciones):
         return False, []
-    malas = _juzgar(pregunta, afirmaciones, evidencias, agente)
+    malas = _juzgar(pregunta, afirmaciones, evidencias, agente, previa)
     return malas == [], malas or []
 
 
@@ -1839,7 +1864,8 @@ def _redactar_respuesta_con_verificacion(
 
     mensajes_base = [
         {"role": "system", "content": PROMPT_REDACTOR_TECNICO},
-        {"role": "user", "content": f"CONSULTA DEL TÉCNICO: {pregunta}\n\nEVIDENCIAS DISPONIBLES:\n{contexto_evidencias}"}
+        {"role": "user", "content": f"{_conversacion_previa(agente)[0]}CONSULTA DEL TÉCNICO: {pregunta}\n\n"
+                                    f"EVIDENCIAS DISPONIBLES:\n{contexto_evidencias}"}
     ]
 
     # INTENTO 1 (el cliente del clúster ya aplica, como mucho, un reintento por fallo transitorio)
