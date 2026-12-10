@@ -276,7 +276,7 @@ AGENT_VARS="ARSOFT_SERVICE_TOKEN ARSOFT_ENV USE_REAL_AGENT2 BACKEND_URL AGENT2_B
 OLLAMA_URL OLLAMA_MODEL OLLAMA_MODEL_REDACTOR OLLAMA_TIMEOUT_S OLLAMA_REASONING_EFFORT \
 LLM_PROVIDER LLM_BASE_URL LLM_KEY LLM_ROL_RAPIDO LLM_ROL_POTENTE LLM_TIMEOUT_S ARSOFT_FALLBACK_EXTRACTIVO"
 agent_fingerprint="$(for var in $AGENT_VARS; do printf '%s=%s\n' "$var" "${!var}"; done |
-  cat - <(stat -c %Y "$IMAGES/agentes.sif") | sha256sum | awk '{print $1}')"
+  cat - <(stat -c %Y "$IMAGES/agentes.sif"; echo "gpu=$ARSOFT_APPTAINER_GPU") | sha256sum | awk '{print $1}')"
 fingerprint_file="$STATE/agents/state/.config.sha256"
 
 if [[ "$USE_REAL_AGENT2" == "0" ]]; then
@@ -309,7 +309,12 @@ if ! has_instance arsoft-agentes "$(instance_list)"; then
   done
   if [[ "$ARSOFT_APPTAINER_GPU" == "1" ]]; then
     log "Iniciando Agentes con GPU."
-    apptainer instance start --nv --cleanenv --bind "$STATE/agents:/models" \
+    # En WSL, --nv no monta las librerías de CUDA: están en /usr/lib/wsl.
+    gpu_args=(--nv)
+    if [[ -d /usr/lib/wsl/lib ]]; then
+      gpu_args+=(--bind /usr/lib/wsl --env LD_LIBRARY_PATH=/usr/lib/wsl/lib)
+    fi
+    apptainer instance start "${gpu_args[@]}" --cleanenv --bind "$STATE/agents:/models" \
       "$IMAGES/agentes.sif" arsoft-agentes
   else
     log "Iniciando Agentes."
