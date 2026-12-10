@@ -15,6 +15,7 @@ from models.message import ROLE_USER, Message
 from models.response import Response
 from paths import UI_FILE, icon, image
 from services import api
+from views import metricas_acceso
 from services.speech import MAX_AUDIO_BYTES, TranscriptionWorker
 
 MAX_BUBBLE_RATIO = 0.80
@@ -67,6 +68,7 @@ class MainWindow(QMainWindow):
                                  '<span style="font-size:11px; color:#b7d3df;">by ARSOFT</span>')
         self.user_label.setText(f"👤 {username}")
         self.btn_logout.clicked.connect(self._logout)
+        metricas_acceso.instalar(self)         # botón del panel, solo si es admin
 
         # iconos + modo
         self.btn_new.setIcon(QIcon(icon("plus.svg")))

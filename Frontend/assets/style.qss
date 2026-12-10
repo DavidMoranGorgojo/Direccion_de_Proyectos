@@ -137,3 +137,24 @@ QPushButton#btnRate:hover { background: #262c3a; }
 QPushButton#btnRate:checked { background: #12324a; border: 1px solid #0893fa; }
 QPushButton#btnRate:disabled { opacity: 0.6; }
 QLabel#ratingError { color: #ff8d97; font-size: 11px; }
+
+/* ---------- Panel de métricas (solo admin) ---------- */
+QPushButton#btnMetricas {
+    background: transparent; border: 1px solid #2a303b; border-radius: 10px; text-align: left; padding: 8px 14px;
+}
+QPushButton#btnMetricas:hover { border: 1px solid #0893fa; }
+QDialog#panelMetricas { background: #171b25; }
+QPushButton#btnActualizarMetricas { background: #0893fa; border: none; border-radius: 8px; padding: 6px 14px; }
+QPushButton#btnActualizarMetricas:disabled { background: #2b313c; }
+QLabel#estadoMetricas { color: #e0a93b; }
+QFrame#cifraMetrica { background: #1e2330; border: 1px solid #2a303b; border-radius: 10px; }
+QFrame#cifraMetrica QLabel { background: transparent; }
+QLabel#valorTotal, QLabel#valorMediana, QLabel#valorP95, QLabel#valorUtiles { font-size: 24px; font-weight: 700; }
+QDialog#panelMetricas QDateEdit, QDialog#panelMetricas QTableWidget, QDialog#panelMetricas QTabWidget::pane {
+    background: #151a21; border: 1px solid #2a303b;
+}
+QDialog#panelMetricas QDateEdit { padding: 4px 8px; }
+QDialog#panelMetricas QHeaderView::section { background: #212836; border: none; padding: 6px; }
+QDialog#panelMetricas QTabBar::tab { background: #12151d; padding: 6px 14px; }
+QDialog#panelMetricas QTabBar::tab:selected { background: #212836; }
+QDialog#panelMetricas QCalendarWidget QWidget { background: #1e2330; }
