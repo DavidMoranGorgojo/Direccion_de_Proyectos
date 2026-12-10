@@ -138,9 +138,13 @@ class OrquestacionIntegracion(unittest.TestCase):
         self.assertEqual(res['query_json']['filtros']['codigos'], ['REF-A1', 'P0301'])
         self.assertEqual(res['query_json']['conversacion_id'], 'c-test')
 
-    def test_varias_versiones_piden_aclaracion(self):
+    def test_varias_versiones_nombradas_se_consultan_sin_filtrar_por_una(self):
+        # CJ-02 (CJ02-013, CJ02-022): si el usuario nombra varias versiones no se le repregunta.
         res = agente(json.dumps(consulta())).procesar_consulta('comparar V1.0 y V1.1')
-        self.assertEqual(res['estado'], 'aclaracion')
+        self.assertEqual(res['estado'], 'valida')
+        self.assertIsNone(res['query_json']['filtros']['version'])
+        self.assertIn('V1.0', res['query_json']['texto_busqueda'])
+        self.assertIn('V1.1', res['query_json']['texto_busqueda'])
 
     def test_modelo_con_contrato_invalido(self):
         for datos in (consulta(filtros=[]), consulta(filtros={'codigos': [{}]}), consulta(opciones=[])):

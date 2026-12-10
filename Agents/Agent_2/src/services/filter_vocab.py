@@ -40,6 +40,11 @@ VALID_DOCUMENT_TYPES = {
     "diccionario",
 }
 
+# Valores admitidos por el vocabulario pero ausentes del índice real: el Backend
+# responde HTTP 400 si se le piden como filtro.
+UNINDEXED_COMPONENTS = {"refrigeracion", "calefaccion", "control_tcu", "seguridad", "general"}
+UNINDEXED_DOCUMENT_TYPES = {"casos_servicio", "esquemas", "advertencia"}
+
 # Tabla de traducción de valores del Agente 1 a valores canónicos del Backend.
 AGENT1_TIPO_DOCUMENTO = {
     "manual": "manual",

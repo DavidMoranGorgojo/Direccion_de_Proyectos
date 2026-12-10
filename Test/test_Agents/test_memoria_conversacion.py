@@ -1,0 +1,102 @@
+"""La conversación completa (ventana limitada) llega al modelo; solo un reinicio explícito la olvida."""
+import json
+import unittest
+
+from Agents.agente1 import core
+from Test.test_Agents.test_integracion_pr8_pr9 import agente, consulta
+
+Q1 = json.dumps(consulta(texto_busqueda="HTM-0142 significado"))
+Q2 = json.dumps(consulta(texto_busqueda="circuito del CMP-04"))
+
+
+def enviados(obj, n):
+    """Mensajes (sin el system) que recibió el modelo en su llamada número n."""
+    return obj._consultar_llm.call_args_list[n].args[0][1:]
+
+
+def responder(obj, pregunta, **kw):
+    res = obj.procesar_consulta(pregunta, **kw)
+    obj.finalizar_consulta()  # lo que hace el servicio al terminar un turno que no es aclaración
+    return res
+
+
+class MemoriaDeConversacion(unittest.TestCase):
+    def test_el_modelo_recibe_los_turnos_anteriores_tras_una_respuesta(self):
+        obj = agente(Q1, Q2)
+        responder(obj, "¿Qué significa el HTM-0142?")
+        responder(obj, "¿Y en qué circuito está?")
+        previos = [m["content"] for m in enviados(obj, 1)]
+        self.assertIn("¿Qué significa el HTM-0142?", previos)
+        self.assertEqual(previos[-1], "¿Y en qué circuito está?")
+        self.assertEqual(enviados(obj, 1)[1]["role"], "assistant")
+
+    def test_nueva_consulta_explicita_olvida_la_conversacion(self):
+        obj = agente(Q1, Q2)
+        responder(obj, "¿Qué significa el HTM-0142?")
+        responder(obj, "Pregunta distinta", nueva_consulta=True)
+        self.assertEqual([m["content"] for m in enviados(obj, 1)], ["Pregunta distinta"])
+
+    def test_marcador_natural_olvida_la_conversacion(self):
+        obj = agente(Q1, Q2)
+        responder(obj, "¿Qué significa el HTM-0142?")
+        responder(obj, "Gracias, ahora otra duda: ¿qué aceite lleva?")
+        self.assertEqual(len(enviados(obj, 1)), 1)
+
+    def test_reset_olvida_la_conversacion(self):
+        obj = agente(Q1, Q2)
+        responder(obj, "¿Qué significa el HTM-0142?")
+        obj.reset()
+        responder(obj, "otra")
+        self.assertEqual(len(enviados(obj, 1)), 1)
+
+    def test_la_ventana_esta_limitada(self):
+        obj = agente(*[Q1] * 10)
+        obj.max_turnos = 2
+        for i in range(8):
+            responder(obj, f"pregunta {i}")
+        self.assertLessEqual(len(obj.memoria), 4)
+        self.assertEqual(obj.memoria[-2]["content"], "pregunta 7")
+
+    def test_dos_aclaraciones_sin_resolver_empiezan_de_cero(self):
+        obj = agente("¿Qué vehículo?", "¿Qué motor?", "¿Qué versión?")
+        for _ in range(3):
+            core.consultar_asistente("respuesta incompleta", obj)
+        self.assertEqual(obj.memoria, [])
+
+    def test_memoria_restaurada_del_backend_llega_al_modelo(self):
+        obj = agente(Q2)
+        backend = type("B", (), {"obtener_historial": lambda s, cid, limit=6: [
+            {"role": "user", "contenido": "¿Qué significa el HTM-0142?"},
+            {"role": "assistant", "contenido": "Precalentamiento no completado."}]})()
+        obj.restaurar_memoria_desde_backend(backend)
+        responder(obj, "¿Y en qué circuito está?")
+        previos = [m["content"] for m in enviados(obj, 0)]
+        self.assertEqual(previos[0], "¿Qué significa el HTM-0142?")
+
+
+class VersionSueltaTrasUnaRespuesta(unittest.TestCase):
+    def test_solo_la_version_repite_la_ultima_consulta_sin_llamar_al_modelo(self):
+        obj = agente(Q1)  # una única respuesta: una segunda llamada al modelo fallaría
+        responder(obj, "Tengo el código de avería HTM-0142")
+        res = responder(obj, "Es la versión V1.1")
+        self.assertEqual(res["estado"], "valida")
+        self.assertEqual(res["query_json"]["filtros"]["version"], "V1.1")
+        self.assertEqual(res["query_json"]["texto_busqueda"], "HTM-0142 significado")
+        self.assertEqual(obj._consultar_llm.call_count, 1)
+
+    def test_sin_consulta_previa_la_version_sola_va_al_modelo(self):
+        obj = agente("¿Sobre qué componente?")
+        res = responder(obj, "Es la versión V1.1")
+        self.assertEqual(res["estado"], "aclaracion")
+        self.assertEqual(obj._consultar_llm.call_count, 1)
+
+    def test_tras_olvidar_la_conversacion_ya_no_hay_consulta_que_repetir(self):
+        obj = agente(Q1, "¿Sobre qué componente?")
+        responder(obj, "Tengo el código de avería HTM-0142")
+        obj.reset()
+        res = responder(obj, "Es la versión V1.1")
+        self.assertEqual(res["estado"], "aclaracion")
+
+
+if __name__ == "__main__":
+    unittest.main()

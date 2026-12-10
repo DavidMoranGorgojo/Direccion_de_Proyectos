@@ -160,6 +160,10 @@ EOF
   log "Configuración de Agentes creada en $AGENTS_ENV."
 fi
 chmod 600 "$ENV_FILE" "$AGENTS_ENV"
+# Lo indicado al lanzar el comando manda sobre agentes.env: se guarda antes de cargarlo.
+cli_ollama_timeout="$(printenv OLLAMA_TIMEOUT_S || true)"
+cli_reasoning_effort="$(printenv OLLAMA_REASONING_EFFORT || true)"
+cli_real_agent2="$(printenv USE_REAL_AGENT2 || true)"
 OLLAMA_TIMEOUT_S=180
 OLLAMA_REASONING_EFFORT=none
 USE_REAL_AGENT2=0
@@ -174,6 +178,9 @@ chmod 600 "$AGENTS_ENV"
 [[ "$ARSOFT_SERVICE_TOKEN" == "$LOCAL_SERVICE_TOKEN" ]] ||
   fail "ARSOFT_SERVICE_TOKEN debe coincidir en $ENV_FILE y $AGENTS_ENV."
 ARSOFT_SERVICE_TOKEN="$LOCAL_SERVICE_TOKEN"
+[[ -z "$cli_ollama_timeout" ]] || OLLAMA_TIMEOUT_S="$cli_ollama_timeout"
+[[ -z "$cli_reasoning_effort" ]] || OLLAMA_REASONING_EFFORT="$cli_reasoning_effort"
+[[ -z "$cli_real_agent2" ]] || USE_REAL_AGENT2="$cli_real_agent2"
 [[ -n "$OLLAMA_URL" ]] || OLLAMA_URL=http://127.0.0.1:11434/v1
 [[ -n "$OLLAMA_MODEL" ]] || OLLAMA_MODEL=qwen2.5:14b
 [[ -n "$AGENT2_BACKEND_BASE_URL" ]] || AGENT2_BACKEND_BASE_URL=http://127.0.0.1:8000
