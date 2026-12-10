@@ -1715,8 +1715,8 @@ def verificar_respaldo_extractivo(texto: str, evidencias: list, pregunta: Option
 
 
 def _juzgar(pregunta: str, afirmaciones: list, evidencias: list, agente: "Agente1",
-            previa: str = "") -> Optional[list]:
-    """Pide al modelo rápido las afirmaciones sin respaldo. None si no contesta como se pide."""
+            previa: str = "", rol: str = "rapido") -> Optional[list]:
+    """Pide al modelo las afirmaciones sin respaldo. None si no contesta como se pide."""
     por_id = {e["chunk_id"]: e for e in evidencias}
     citados = list(dict.fromkeys(cid for _, ids in afirmaciones for cid in ids))
     fragmentos = "\n\n".join(f"FRAGMENTO [{cid}] {_cabecera(por_id[cid])}\n{por_id[cid]['texto']}"
@@ -1726,7 +1726,7 @@ def _juzgar(pregunta: str, afirmaciones: list, evidencias: list, agente: "Agente
                 {"role": "user", "content": f"{previa}CONSULTA: {pregunta}\n\n{fragmentos}\n\nAFIRMACIONES:\n{lista}"}]
     deadline = agente._deadline_llm or (time.monotonic() + agente.timeout_s)
     try:
-        salida = agente._consultar_cluster(mensajes, "rapido", deadline)
+        salida = agente._consultar_cluster(mensajes, rol, deadline)
         malas = json.loads(re.search(r"\{.*\}", salida, re.S).group(0))["no_respaldadas"]
         if not isinstance(malas, list):
             return None
@@ -1764,7 +1764,14 @@ def _comprobar_respaldo(pregunta: str, texto: str, evidencias: list, agente: "Ag
     if not verificar_respaldo_extractivo(texto, evidencias, datos, afirmaciones):
         return False, []
     malas = _juzgar(pregunta, afirmaciones, evidencias, agente, previa)
-    return malas == [], malas or []
+    if malas != []:
+        # El modelo rápido rechazaba conclusiones correctas: lo que rechaza (o todo, si no dio
+        # veredicto) lo revisa el potente y solo se descarta lo que rechazan los dos.
+        segunda = _juzgar(pregunta, afirmaciones, evidencias, agente, previa, rol="potente")
+        if segunda is None:
+            return False, malas or []
+        malas = segunda if malas is None else [f for f in malas if f in segunda]
+    return malas == [], malas
 
 
 def _cabecera(ev: Dict[str, Any]) -> str:

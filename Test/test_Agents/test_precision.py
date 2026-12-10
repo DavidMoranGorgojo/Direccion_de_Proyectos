@@ -58,15 +58,59 @@ class VerificadorConJuez(unittest.TestCase):
 
     def test_lo_que_rechaza_el_juez_se_indica_al_reintentar_y_no_se_entrega(self):
         texto = "El HTM-0142 no es un fallo del CMP-18 [HTM240-DTC-001@1.0_a]."
-        res, _ = self.responder([texto, texto], [RECHAZADA, RECHAZADA], [ev()])
+        res, guion = self.responder([texto, texto], [RECHAZADA] * 4, [ev()])
         self.assertEqual(res["estado"], "error_verificacion")
+        self.assertEqual([rol for rol, _ in guion.al_juez], ["rapido", "potente"] * 2)
 
     def test_si_el_juez_no_contesta_bien_no_se_entrega(self):
         texto = "Fallo del sensor CMP-18 [HTM240-DTC-001@1.0_a]."
         for veredicto in (None, "vale", "{}", '{"no_respaldadas": "ninguna"}'):
             with self.subTest(veredicto=veredicto):
-                res, _ = self.responder([texto, texto], [veredicto, veredicto], [ev()])
+                res, _ = self.responder([texto, texto], [veredicto] * 4, [ev()])
                 self.assertEqual(res["estado"], "error_verificacion")
+
+
+class SegundaOpinionDelJuez(unittest.TestCase):
+    """El modelo rápido rechazaba conclusiones correctas («Hay avería» tras comparar con el rango).
+    Lo que rechaza se revisa con el potente; solo se descarta lo que rechazan los dos."""
+    responder = VerificadorConJuez.responder
+    TEXTO = ("El rango nominal es de 3-5 A [HTM240-DTC-001@1.0_a]. "
+             "Los 5,5 A medidos lo superan, así que hay avería [HTM240-DTC-001@1.0_a].")
+    EVIDENCIAS = [ev(texto="El rango nominal de la bomba es de 3-5 A. Fuera de rango indica avería.")]
+    PREGUNTA = "Mido 5,5 A en la bomba, ¿es correcto?"
+
+    def test_lo_rechazado_por_el_rapido_y_aprobado_por_el_potente_se_entrega(self):
+        res, guion = self.responder([self.TEXTO], [json.dumps({"no_respaldadas": [2]}), APROBADO],
+                                    self.EVIDENCIAS, self.PREGUNTA)
+        self.assertEqual(res["estado"], "respuesta")
+        self.assertEqual([rol for rol, _ in guion.al_juez], ["rapido", "potente"])
+
+    def test_si_el_rapido_aprueba_no_se_consulta_al_potente(self):
+        res, guion = self.responder([self.TEXTO], [APROBADO], self.EVIDENCIAS, self.PREGUNTA)
+        self.assertEqual(res["estado"], "respuesta")
+        self.assertEqual([rol for rol, _ in guion.al_juez], ["rapido"])
+
+    def test_solo_se_descarta_lo_que_rechazan_los_dos(self):
+        uno, dos = json.dumps({"no_respaldadas": [1, 2]}), json.dumps({"no_respaldadas": [2]})
+        res, guion = self.responder([self.TEXTO, self.TEXTO], [uno, dos, uno, dos], self.EVIDENCIAS, self.PREGUNTA)
+        self.assertEqual(res["estado"], "error_verificacion")
+        self.assertEqual(len(guion.al_juez), 4)
+
+    def test_al_reintentar_solo_se_senalan_las_frases_que_rechazan_los_dos(self):
+        uno, dos = json.dumps({"no_respaldadas": [1, 2]}), json.dumps({"no_respaldadas": [2]})
+        vistos = []
+        guion = Guion([], [uno, dos, APROBADO])
+        borradores = [self.TEXTO, self.TEXTO]
+        guion.obj._consultar_llm = lambda m, *a, **k: vistos.append(m[-1]["content"]) or borradores.pop(0)
+        res = core.redactar_respuesta_con_verificacion(self.PREGUNTA, self.EVIDENCIAS, guion.obj)
+        self.assertEqual(res["estado"], "respuesta")
+        self.assertIn("hay avería", vistos[1])
+        self.assertNotIn("Frase sin respaldo (corrígela o elimínala): El rango nominal", vistos[1])
+
+    def test_si_el_rapido_no_da_veredicto_decide_el_potente(self):
+        res, guion = self.responder([self.TEXTO], ["no sé", APROBADO], self.EVIDENCIAS, self.PREGUNTA)
+        self.assertEqual(res["estado"], "respuesta")
+        self.assertEqual([rol for rol, _ in guion.al_juez], ["rapido", "potente"])
 
     def test_citas_seguidas_cuentan_juntas(self):
         otra = ev("HTM240-BOL-003@1.0_a", "En V2.0 la presión se fusiona en el CMP-18.", "HTM240-BOL-003")
