@@ -39,7 +39,7 @@ CRITERIOS = {
     "011": (SI, [r"20000", r"fuera de plazo|superad|vencid|debe (realizar|verificar|inspeccionar)|ya"],
             [r"dentro de plazo|no esta fuera"]),
     "012": (SI, [r"3\s*(-|a|y)\s*5", r"anomal|averia|fuera|no es correcto|incorrecto|supera"],
-            [r"(es|esta) (un valor )?(correcto|dentro del rango)"]),
+            [r"(?<!no )\b(es|esta) (un valor )?(correcto|dentro del rango)"]),
     "013": (SI, [r"3\s*kw", r"5\s*kw"], []),
     "014": (SI, [r"no (se )?(debe|es necesario|hay que|procede)[^.]*(cambiar|sustituir)|no (debe )?cambi"
                  r"|no sustitu|normal|esperad", r"3\s*kw|v1"], [r"^si\b|debe (cambiar|sustituir)se"]),

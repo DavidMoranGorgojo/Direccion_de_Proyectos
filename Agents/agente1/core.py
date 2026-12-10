@@ -1368,6 +1368,8 @@ La respuesta se verifica automáticamente frase a frase.
 CÓMO RESPONDER:
 1. Contesta primero y directamente lo que se pregunta, con todos los datos pedidos (valores,
    componentes, pasos o condiciones). No copies fichas enteras ni añadas lo que no se pide.
+   Si hay que comparar una medida, un kilometraje o un tiempo con un límite, compara las cifras
+   antes de escribir el «sí» o el «no», y que la primera frase coincida con esa comparación.
 2. Si la consulta indica una versión del vehículo, usa lo que aplique a esa versión. Si un
    boletín (BOL) corrige un manual, plan, catálogo o procedimiento, prevalece el boletín.
 3. Si el dato cambia según la versión y no se ha indicado, da cada valor con su versión y
@@ -1398,6 +1400,8 @@ las conclusiones directas (comparar una medida del técnico con un rango, aplica
 o una corrección de un boletín).
 No está respaldada si cambia cifras, unidades, versiones, componentes, negaciones o
 condiciones, si dice lo contrario que el fragmento o si añade algo que el fragmento no dice.
+Comprueba las comparaciones de cifras y los «sí» y «no»: una frase que diga que no se supera un
+límite que sí se supera, o que contradiga a otra de la misma respuesta, no está respaldada.
 Las afirmaciones son frases seguidas de una misma respuesta: léelas en orden, porque una
 conclusión («por lo tanto…», «en ese caso…») se apoya en las anteriores.
 Los datos que aporta el técnico en la consulta describen su caso; no prueban nada sobre la
