@@ -29,26 +29,12 @@ Ejecución: Apptainer en WSL Ubuntu-24.04 (la distro «Ubuntu» NO tiene Apptain
 
 ## 2. Ramas
 
-**Nada subido a GitHub.** `mejoras-agentes` parte de `origin/main` (4f08f8c) e incluye `fix/flujo-completo-agente2`, `fixes-bloque2` (PR #78), `fixes-bloque3` (PR #80) y los commits propios. **Sin integrar:** PR #79 (tenía 2 tests propios en rojo) y PR #76.
+Todo está integrado en `mejoras-agentes` (subida a GitHub el 10-12): agente, las seis funcionalidades, la PR #76 y
+lo necesario de la #79. Los worktrees se eliminaron; las ramas `feat/*` quedan solo en local, ya contenidas.
+Última batería con base de datos sobre la rama unificada: 1623 pasan, 0 fallan.
 
-Cada funcionalidad está en su worktree, en `Escritorio\Direccion_de_Proyectos_worktrees\<nombre>`, partiendo de `3646829`:
-
-| Worktree | Rama | Commit | Qué hace |
-|---|---|---|---|
-| (repo principal) | `mejoras-agentes` | `3646829` + este README | Agente RAG |
-| `panel-metricas` | `feat/panel-metricas` | `4245427` | Panel solo admin: `GET /metricas` y ventana (estados, latencia mediana/p95, valoraciones, evolución, documentos citados, sin respuesta). **Imprescindible para Pablo** |
-| `criticidad` | `feat/criticidad` | `039c5c4` | Distintivo baja/media/alta/muy alta con acción. Determinista, en el Frontend, a partir de la pregunta (`docs/CRITICIDAD.md`) |
-| `incidencias` | `feat/incidencias` | `b730c48` | Escalado a un técnico + histórico. Tabla nueva `aplicacion.incidencia` |
-| `vehiculo-simulado` | `feat/vehiculo-simulado` | `73f489a` | Diagnosis HTM-xxxx y sensores simulados, 8 escenarios, envía el caso al chat |
-| `visor-fuentes` | `feat/visor-fuentes` | `b61c840` | PDF dentro de la app con frases subrayadas; `GET /documentos/{codigo}`; dependencia PyMuPDF |
-| `modo-guiado` | `feat/modo-guiado` | `521a697` | Procedimientos PRC paso a paso con texto literal y parte de intervención |
-
-**Plan de integración acordado** (unir por lo que comparten, sin tocar las seis ramas originales):
-- Diagnóstico: `criticidad` + `vehiculo-simulado` (el vehículo simulado puede mostrar la criticidad).
-- Documentos: `visor-fuentes` + `modo-guiado` (el modo guiado puede abrir el visor).
-- Gestión: `panel-metricas` + `incidencias` (el panel puede contar incidencias).
-
-Conflictos esperables: `Backend/api/app/main.py`, `Frontend/views/main_window.py`, `Frontend/main.py` (panel y modo guiado) y `Frontend/assets/style.qss`. Después, **un Haiku revisa** las tres ramas conjuntas y la del agente, y Claude verifica lo que señale.
+Pendiente para mañana: comprobación visual de las pantallas, voz, y probar la aplicación con las imágenes de
+Apptainer reconstruidas.
 
 ## 3. Estado de las pruebas
 
