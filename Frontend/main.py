@@ -4,6 +4,7 @@ from PySide6.QtWidgets import QApplication
 
 from paths import STYLE_FILE
 from services import session
+from views import modo_guiado
 from views.login_window import LoginWindow
 from views.main_window import MainWindow
 
@@ -24,6 +25,7 @@ class App:
         session.start(res.user, res.token, res.user_id)
         self.chat = MainWindow(res.user)
         self.chat.logged_out.connect(self._on_logout)
+        modo_guiado.instalar(self.chat)
         self.chat.show()
         self.login.hide()
 
