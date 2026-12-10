@@ -40,5 +40,26 @@ class BusquedaTrasRepregunta(unittest.TestCase):
         self.assertEqual(self.busqueda(res), "prueba electroventilador")
 
 
+
+class RepreguntaDelEjemplo(unittest.TestCase):
+    """El modelo copiaba la pregunta del ejemplo del prompt («¿De qué zona o componente viene el
+    ruido…?») ante consultas que no hablaban de ningún ruido, como tres testigos encendidos."""
+    EJEMPLO = "¿De qué zona o componente viene el ruido, o hay algún testigo encendido?"
+
+    def repregunta(self, texto):
+        obj = agente()
+        obj.cliente_cluster = None
+        obj._consultar_llm = lambda *a, **k: self.EJEMPLO
+        return obj.procesar_consulta(texto)["mensaje"]
+
+    def test_sin_ruido_no_se_pregunta_por_el_ruido(self):
+        self.assertNotIn("ruido", self.repregunta("Tengo tres testigos encendidos a la vez"))
+
+    def test_si_habla_de_un_ruido_se_mantiene(self):
+        for texto in ("Hace un ruido raro", "Suena algo debajo del capó"):
+            with self.subTest(texto=texto):
+                self.assertEqual(self.repregunta(texto), self.EJEMPLO)
+
+
 if __name__ == "__main__":
     unittest.main()
