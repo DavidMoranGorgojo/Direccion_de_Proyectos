@@ -101,6 +101,16 @@ class SinAlegarSilencioSobreLaParada(unittest.TestCase):
         frase = "Con TES-04 y TES-08 no siempre se exige detención inmediata"
         self.assertIn(frase, self.entregar(frase))
 
+    def test_no_obstante_no_borra_una_orden_de_parada(self):
+        frase = "Pulse la parada; no obstante, el manual indica que la batería debe desconectarse [A1]."
+        self.assertEqual(core._sin_silencio_sobre_parada(frase), frase)
+
+    def test_si_solo_quedaba_esa_frase_es_sin_evidencia_y_no_fallo_del_modelo(self):
+        res, _ = self.responder(["No se indica la parada de emergencia en la documentación" + self.CITA],
+                                [], self.EVIDENCIAS, "tres testigos")
+        self.assertEqual(res["estado"], "sin_evidencia")
+
+
 class SegundaOpinionDelJuez(unittest.TestCase):
     """El modelo rápido rechazaba conclusiones correctas («Hay avería» tras comparar con el rango).
     Lo que rechaza se revisa con el potente; solo se descarta lo que rechazan los dos."""
