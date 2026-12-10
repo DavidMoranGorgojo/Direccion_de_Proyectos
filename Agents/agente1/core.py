@@ -1072,6 +1072,13 @@ class Agente1:
                 return {"estado": "error", "mensaje": "El campo codigos no cumple CTR-004."}
             filtros["codigos"] = list(dict.fromkeys(codigos_existentes + codigos_detectados))
             versiones = datos_prep["versiones_detectadas"]
+            if not versiones and filtros.get("version"):
+                # El modelo a veces pone una versión que nadie ha dicho: solo vale la que el técnico
+                # mencionó antes en la conversación.
+                dichas = {v for m in self.historial if m.get("role") == "user"
+                          for v in PreprocesadorAutomocion.procesar(str(m.get("content", "")))["versiones_detectadas"]}
+                if filtros["version"] not in dichas:
+                    filtros["version"] = None
             if len(versiones) == 1:
                 filtros["version"] = versiones[0]
             elif len(versiones) > 1:
