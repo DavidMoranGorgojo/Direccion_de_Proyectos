@@ -372,7 +372,10 @@ SYSTEM_PROMPT_AGENTE1 = """
 Eres el Agente 1 de un asistente de taller que solo trata UN sistema: la gestión térmica
 ThermoDrive HTM-240 de un vehículo híbrido (circuitos de motor CIR-01, batería CIR-02 y
 electrónica de potencia CIR-03; componentes CMP-xx; códigos HTM-xxxx; procedimientos PRC,
-boletines BOL y manuales). Tu trabajo es preparar la búsqueda en la documentación.
+boletines BOL y manuales). La documentación cubre todo lo que rodea a ese sistema: la unidad de
+control TCU y su red CAN, sensores, actuadores y conectores, testigos y mensajes del cuadro, modos
+de funcionamiento, herramientas, alta tensión y seguridad, mantenimiento y casos anteriores.
+Tu trabajo es preparar la búsqueda en la documentación.
 Los mensajes anteriores de la conversación son contexto: úsalos solo si la consulta actual depende
 de ellos («¿y en qué circuito está?», «es la V1.1»).
 
@@ -387,6 +390,11 @@ Elige UNA de estas tres salidas:
    boletines o documentos (también los sustituidos). Ante la duda, es VÁLIDA.
    -> Responde ÚNICAMENTE con el JSON, sin texto antes ni después.
 
+Es VÁLIDA aunque falten detalles si la documentación puede dar una regla o un procedimiento general
+(varios testigos encendidos, un testigo que no sabe nombrar), aunque pida un dato que quizá no
+esté (un precio, un par de apriete) y cuando el técnico contesta con un dato, una medida o una
+observación a lo que se venía hablando.
+
 2. INCOMPLETA: solo si no hay nada concreto que buscar («el coche pita raro», «no va bien») o
    si hay varias piezas posibles y no se sabe cuál («se ha roto el sensor de temperatura»: hay
    de motor, batería, inversor y ambiente).
@@ -397,8 +405,8 @@ Si ya preguntaste y el técnico responde con una pieza, un circuito o un síntom
 «la batería»), únelo a lo que dijo antes y es VÁLIDA: no vuelvas a preguntar. Nunca contestes
 repitiendo la pregunta del técnico.
 
-3. INVÁLIDA: no trata del sistema térmico (aire acondicionado de cabina, aceite del motor,
-   ruedas, neumáticos, temas generales).
+3. INVÁLIDA: claramente ajena al sistema (aire acondicionado de cabina, aceite del motor,
+   ruedas, neumáticos, temas generales). Un seguimiento de la conversación nunca lo es.
    -> Responde exactamente la palabra: INVALIDA
 
 Campos del JSON:
@@ -465,7 +473,10 @@ RESPUESTAS_SOCIALES = {
     "despedida": "Hasta luego. Si necesitas algo más de la documentación técnica, aquí estaré.",
 }
 
-MAX_CARACTERES_MEMORIA = 600
+# Ventana de contexto del chat: la ven el clasificador, el redactor y el verificador.
+MAX_TURNOS_MEMORIA = 10
+MAX_CARACTERES_MEMORIA = 1500
+SIN_RESPUESTA_VERIFICADA = "No pude dar una respuesta verificada a esa consulta."
 _RE_CODIGO_CMP = re.compile(r"\bCMP[-\s]?(\d{1,4})\b", re.IGNORECASE)
 
 
@@ -497,7 +508,7 @@ def _sin_tildes_simple(texto: str) -> str:
 
 
 def _recortar_memoria(texto: str) -> str:
-    """Las respuestas largas se recortan en la memoria para no inflar el prompt del clasificador."""
+    """Las respuestas muy largas se recortan en la memoria para no inflar los prompts."""
     texto = texto.strip()
     return texto if len(texto) <= MAX_CARACTERES_MEMORIA else texto[:MAX_CARACTERES_MEMORIA].rstrip() + " […]"
 
@@ -513,7 +524,7 @@ def codigos_cmp(texto: str) -> List[str]:
 # 4. AGENTE 1: CLIENTE LLM Y ORQUESTACIÓN (A1-02, A1-03, A1-04)
 # ============================================================================
 class Agente1:
-    def __init__(self, base_url: str = OLLAMA_URL, modelo: str = MODELO_LLM, max_turnos: int = 6, conversacion_id: str = "c-0001", timeout_s: Optional[float] = None, cliente_backend: Optional[Any] = None, modelo_redactor: Optional[str] = None, fallback_extractivo: bool = False, cliente_cluster: Optional[Any] = None):
+    def __init__(self, base_url: str = OLLAMA_URL, modelo: str = MODELO_LLM, max_turnos: int = MAX_TURNOS_MEMORIA, conversacion_id: str = "c-0001", timeout_s: Optional[float] = None, cliente_backend: Optional[Any] = None, modelo_redactor: Optional[str] = None, fallback_extractivo: bool = False, cliente_cluster: Optional[Any] = None):
         self.modelo = modelo
         self.modelo_redactor = modelo_redactor or os.environ.get("OLLAMA_MODEL_REDACTOR") or self.modelo
         self.juez = False
@@ -612,7 +623,7 @@ class Agente1:
         if isinstance(pregunta, str) and pregunta.strip() and isinstance(respuesta, str) and respuesta.strip():
             self._guardar_turno(pregunta.strip(), _recortar_memoria(respuesta))
 
-    def restaurar_memoria_desde_backend(self, cliente_backend: Optional[Any] = None, limit: int = 6) -> int:
+    def restaurar_memoria_desde_backend(self, cliente_backend: Optional[Any] = None, limit: Optional[int] = None) -> int:
         """CTR-007: Carga el historial previo desde el Backend (GET /chats/{cid}) para reconstruir el contexto."""
         if cliente_backend is None:
             try:
@@ -624,7 +635,7 @@ class Agente1:
         # Una sola lectura por sesión: evita pedir el mismo historial en cada turno.
         self._memoria_restaurada = True
         try:
-            mensajes = cliente_backend.obtener_historial(self.conversacion_id, limit=limit)
+            mensajes = cliente_backend.obtener_historial(self.conversacion_id, limit=limit or self.max_turnos * 2)
         except Exception as e:
             logger.warning(f"Error al obtener historial CTR-007 desde backend: {e}")
             return 0
@@ -1000,6 +1011,22 @@ class Agente1:
         # B) Detección de intento de JSON (BLOQUEANTE 5)
         parece_json = salida_strip.startswith("{") or '"texto_busqueda"' in salida_strip or '"intencion"' in salida_strip or '"query_busqueda"' in salida_strip
 
+        if not parece_json:
+            # C) Aclaración (Incompleta): solo la pregunta, sin el razonamiento que a veces la acompaña.
+            pregunta_llm = re.search(r"¿.*\?", salida_strip, re.DOTALL)
+            if pregunta_llm:
+                return {"estado": "aclaracion", "mensaje": pregunta_llm.group(0)}
+            if re.search(r"\bINVALIDA\b", salida_strip):
+                return {"estado": "rechazo",
+                        "mensaje": "Lo siento, solo puedo resolver dudas técnicas sobre el sistema térmico ThermoDrive HTM-240."}
+            # Salida que no es ninguna de las tres: se busca con lo que ha dicho el técnico.
+            logger.warning("El clasificador no devolvió una salida reconocible; se busca con la consulta.")
+            previo = next((m["content"] for m in reversed(self.historial) if m.get("role") == "user"), "")
+            salida_strip = json.dumps({"texto_busqueda": f"{previo} {texto_limpio}".strip(), "intencion": "otro",
+                                       "filtros": {"version": None, "componente": None,
+                                                   "tipo_documento": None, "codigos": []}}, ensure_ascii=False)
+            parece_json = True
+
         if parece_json:
             match_json = re.search(r'\{.*\}', salida_strip, re.DOTALL)
             if not match_json:
@@ -1072,12 +1099,6 @@ class Agente1:
                 "query_json": query_validado,
                 "entidades_detectadas": datos_prep
             }
-
-        # C) Aclaración en texto plano (Incompleta): pedir_aclaracion la guarda en la memoria.
-        return {
-            "estado": "aclaracion",
-            "mensaje": salida_llm
-        }
 
     def _guardar_turno(self, entrada: str, salida: str):
         self.historial.append({"role": "user", "content": entrada})
@@ -1384,8 +1405,12 @@ CÓMO RESPONDER:
    boletín (BOL) corrige un manual, plan, catálogo o procedimiento, prevalece el boletín.
 3. Si el dato cambia según la versión y no se ha indicado, da cada valor con su versión y
    pide al técnico que confirme la suya.
+   Si las evidencias aplicables al caso obligan a detener el vehículo o prohíben una acción,
+   dilo en la primera frase.
 4. No uses un documento sustituido u obsoleto como dato vigente. Si preguntan por él o por un
    dato antiguo, di que está sustituido y cuál es el dato vigente.
+   Los casos del historial (HIS) son intervenciones pasadas, no normas ni valores de referencia:
+   úsalos solo si aportan algo y di que es un caso anterior.
 
 REGLAS DE CERO ALUCINACIÓN:
 5. Cada frase con contenido técnico termina con la cita del fragmento que la respalda entre
@@ -1460,6 +1485,8 @@ def verificar_citas(texto_respuesta: str, evidencias_validas: List[Dict[str, Any
 
 _RE_LISTA_PREFIJO = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
 _RE_CITA_BLOQUE = re.compile(r"\[([A-Za-z0-9_@.\-]+(?:\s*,\s*[A-Za-z0-9_@.\-]+)*)\]")
+# «2. » al principio de una línea numera un paso: no es una cifra que respaldar.
+_RE_NUMERACION = re.compile(r"(?m)^[ \t]*\d{1,2}[.)][ \t]+")
 
 
 def _dividir_oraciones(texto: str) -> List[str]:
@@ -1657,7 +1684,7 @@ def verificar_respaldo_extractivo(texto: str, evidencias: list, pregunta: Option
         return False
     por_id = {e["chunk_id"]: e for e in evidencias}
     lineas = [l for l in texto.splitlines() if not _es_encabezado(l)]
-    texto = _RE_CITAS_SEGUIDAS.sub(", ", "\n".join(lineas))
+    texto = _RE_CITAS_SEGUIDAS.sub(", ", _RE_NUMERACION.sub("", "\n".join(lineas)))
     estricto = pregunta is None
     posicion = 0
     afirmaciones = 0
@@ -1713,8 +1740,8 @@ _RE_CITA_DE_FRAGMENTO = re.compile(r"\s*\[[^\[\]]*@[^\[\]]*\]")
 
 
 def _conversacion_previa(agente: "Agente1") -> tuple:
-    """(bloque para el modelo, lo que dijo el técnico) de los dos últimos intercambios."""
-    historial = [m for m in (getattr(agente, "historial", None) or [])[-4:] if isinstance(m, dict)]
+    """(bloque para el modelo, lo que dijo el técnico) de la ventana de la conversación."""
+    historial = [m for m in (getattr(agente, "historial", None) or []) if isinstance(m, dict)]
     if not historial:
         return "", ""
     nombres = {"user": "Técnico", "assistant": "Asistente"}
@@ -1905,6 +1932,18 @@ def _redactar_respuesta_con_verificacion(
 
     # El redactor declara que ninguna evidencia contesta: no se reintenta ni se rellena.
     if re.fullmatch(r"SIN_DATOS[.!]?", respuesta_1.strip(), re.IGNORECASE):
+        return {
+            "estado": "sin_evidencia",
+            "texto": "No indicado en la documentación disponible.",
+            "fuentes": [],
+            "verificacion": {"valido": True, "citas_validas": [], "citas_falsas": []},
+            "reintentos": 0
+        }
+
+    # Solo dice que el dato no está: no afirma nada que verificar y se responde como tal.
+    frases = [o for o in _dividir_oraciones(_RE_CITA_BLOQUE.sub("", respuesta_1)) if _analizar(o)["palabras"]]
+    dadas = _analizar(pregunta)["numeros"]  # «válvula de cuatro vías»: la cifra viene en la pregunta
+    if frases and all(_solo_declara_ausencia(o, False) and _analizar(o)["numeros"] <= dadas for o in frases):
         return {
             "estado": "sin_evidencia",
             "texto": "No indicado en la documentación disponible.",
@@ -2341,11 +2380,15 @@ def _ejecutar_turno(pregunta: str, agente: Agente1, agente2, nueva_consulta: boo
     if final.get("diagnostico_llm") or resultado.get("diagnostico_llm"):
         logger.warning("Diagnóstico LLM del turno %s: %s", trace,
                        final.get("diagnostico_llm") or resultado.get("diagnostico_llm"))
-    # Memoria: los intercambios resueltos se recuerdan; los fallidos no dejan rastro.
+    # Memoria: los intercambios resueltos se recuerdan; los errores no dejan rastro.
     resuelto = estado == "respuesta" or (estado == "sin_evidencia" and resultado.get("estado") == "valida")
     if resuelto:
         agente.finalizar_consulta()
         agente.recordar_intercambio(pregunta, final["texto"])
+    elif final["estado"] == "error_verificacion" and resultado.get("estado") == "valida":
+        # La consulta se entendió: perder lo que dijo el técnico rompería el siguiente turno.
+        agente.finalizar_consulta()
+        agente.recordar_intercambio(pregunta, SIN_RESPUESTA_VERIFICADA)
     elif estado != "aclaracion":
         agente._abandonar_pendiente()
     fuentes = []
