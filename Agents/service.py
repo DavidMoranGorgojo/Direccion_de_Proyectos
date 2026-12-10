@@ -37,8 +37,16 @@ USE_REAL_AGENT2 = os.getenv("USE_REAL_AGENT2", "0").lower() in ("1", "true", "ye
 FALLBACK_EXTRACTIVO = os.getenv("ARSOFT_FALLBACK_EXTRACTIVO", "0").lower() in ("1", "true", "yes")
 
 
+# BGE-M3 y el reranker, de uno en uno: cargarlos desde un hilo mientras otro los usaba mataba
+# el proceso (dos consultas nada más arrancar). Hay una sola GPU, así que no se pierde nada.
+_bloqueo_modelos = Lock()
 BOLETINES_POR_CONSULTA = 3
 _RE_DOCUMENTO = re.compile(r"\bHTM240-[A-Z]{3}-\d{3}\b", re.IGNORECASE)
+
+
+def _recuperar(consulta: dict) -> dict:
+    with _bloqueo_modelos:
+        return recuperar_evidencias(consulta)
 
 
 def consultar_agente2_real(query: dict) -> dict:
@@ -79,13 +87,13 @@ def consultar_agente2_real(query: dict) -> dict:
         filtros["version"] = None
     opciones = {**(query.get("opciones") or {}), "inferir_filtros": [] if nombra_documento else ["version"]}
     consulta = {**query, "texto_busqueda": texto, "filtros": filtros, "opciones": opciones}
-    respuesta = recuperar_evidencias(consulta)
+    respuesta = _recuperar(consulta)
 
     nombradas = {v.upper() for v in re.findall(r"\bV[12]\.\d\b", texto, re.IGNORECASE)}
     version = filtros.get("version") or (nombradas.pop() if len(nombradas) == 1 else None)
     if version and not nombra_documento and respuesta.get("estado") != "error":
         # Los boletines explican qué cambia entre versiones: el filtro de versión los ocultaba.
-        extra = recuperar_evidencias({**consulta, "filtros": {**filtros, "version": None, "tipo_documento": "boletin"},
+        extra = _recuperar({**consulta, "filtros": {**filtros, "version": None, "tipo_documento": "boletin"},
                                       "opciones": {**opciones, "inferir_filtros": [],
                                                    "top_k": BOLETINES_POR_CONSULTA}})
         presentes = {e["chunk_id"] for e in respuesta.get("evidencias") or []}
@@ -328,7 +336,11 @@ def _salud_agente2() -> dict:
     """Índice y catálogos en cada llamada; la inferencia BGE-M3/reranker solo hasta que funcione
     una vez (los modelos se cargan una vez por proceso y no se descargan)."""
     global _modelos_a2_verificados
-    readiness = check_readiness(load_models=not _modelos_a2_verificados)
+    if _modelos_a2_verificados:
+        readiness = check_readiness(load_models=False)
+    else:
+        with _bloqueo_modelos:
+            readiness = check_readiness(load_models=True)
     if readiness["status"] == "ok":
         _modelos_a2_verificados = True
     elif readiness["status"] == "partial" and _modelos_a2_verificados:
