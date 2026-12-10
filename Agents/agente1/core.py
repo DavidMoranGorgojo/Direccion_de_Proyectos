@@ -1650,7 +1650,7 @@ _RE_FALTA_DATO = re.compile(r"\bno\b.{0,40}\b(?:indica|especifica|recoge|mencion
 
 # Decir que la documentación calla sobre detenerse no se puede comprobar con los fragmentos citados
 # (la orden puede estar en otro apartado) y suena a permiso para seguir circulando.
-_CALLA = (r"(?:\bno\b[^.]{0,30}\b(?:indica|especifica|menciona|establece|recoge|detalla|figura)\w*\b"
+_CALLA = (r"(?:\bno\s+(?:se\s+|esta\s+|viene\s+)?(?:indica|especifica|menciona|establece|recoge|detalla|figura)\w*\b"
           r"|\bno\s+(?:hay|existe)\b)")
 _PARADA = r"\b(?:parada|detencion|detener\w*)\b"
 _RE_SILENCIO_PARADA = re.compile(rf"{_CALLA}[^.]{{0,70}}{_PARADA}|{_PARADA}[^.]{{0,60}}{_CALLA}")
@@ -1666,7 +1666,8 @@ def _sin_silencio_sobre_parada(texto: str) -> str:
             lineas.append(linea)
         elif quedan:
             lineas.append(" ".join(quedan))
-    return "\n".join(lineas).strip()
+    # Si no queda nada, no hay dato que dar: se trata como SIN_DATOS y no como fallo del modelo.
+    return "\n".join(lineas).strip() or ("SIN_DATOS" if texto.strip() else texto)
 
 
 def _solo_declara_ausencia(oracion: str, estricto: bool) -> bool:
