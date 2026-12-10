@@ -523,6 +523,9 @@ def codigos_cmp(texto: str) -> List[str]:
 # ============================================================================
 # 4. AGENTE 1: CLIENTE LLM Y ORQUESTACIÓN (A1-02, A1-03, A1-04)
 # ============================================================================
+_RE_RUIDO = re.compile(r"\b(?:ruid|suen|soni|silb|golpe|zumb|chirr|pita|vibra)")
+
+
 class Agente1:
     def __init__(self, base_url: str = OLLAMA_URL, modelo: str = MODELO_LLM, max_turnos: int = MAX_TURNOS_MEMORIA, conversacion_id: str = "c-0001", timeout_s: Optional[float] = None, cliente_backend: Optional[Any] = None, modelo_redactor: Optional[str] = None, fallback_extractivo: bool = False, cliente_cluster: Optional[Any] = None):
         self.modelo = modelo
@@ -1015,7 +1018,11 @@ class Agente1:
             # C) Aclaración (Incompleta): solo la pregunta, sin el razonamiento que a veces la acompaña.
             pregunta_llm = re.search(r"¿.*\?", salida_strip, re.DOTALL)
             if pregunta_llm:
-                return {"estado": "aclaracion", "mensaje": pregunta_llm.group(0)}
+                mensaje = pregunta_llm.group(0)
+                # El modelo copia a veces la pregunta del ejemplo del prompt, aunque nadie hable de ruidos.
+                if "viene el ruido" in mensaje and not _RE_RUIDO.search(_canonizar(texto_limpio)):
+                    mensaje = "¿Qué testigo, código de avería o síntoma concreto observas?"
+                return {"estado": "aclaracion", "mensaje": mensaje}
             if re.search(r"\bINVALIDA\b", salida_strip):
                 return {"estado": "rechazo",
                         "mensaje": "Lo siento, solo puedo resolver dudas técnicas sobre el sistema térmico ThermoDrive HTM-240."}
