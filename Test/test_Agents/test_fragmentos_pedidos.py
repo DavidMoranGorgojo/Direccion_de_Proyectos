@@ -10,7 +10,7 @@ RAIZ = Path(__file__).resolve().parents[2]
 
 
 class FragmentosPedidos(unittest.TestCase):
-    def test_pide_ocho_aunque_el_modelo_proponga_otra_cosa(self):
+    def test_pide_doce_aunque_el_modelo_proponga_otra_cosa(self):
         for opciones in (None, {"top_k": 3, "incluir_obsoletos": True}):
             with self.subTest(opciones=opciones):
                 salida = {"texto_busqueda": "bomba CMP-02", "intencion": "diagnostico",
@@ -18,7 +18,7 @@ class FragmentosPedidos(unittest.TestCase):
                 if opciones:
                     salida["opciones"] = opciones
                 res = agente(json.dumps(salida)).procesar_consulta("bomba CMP-02 no gira")
-                self.assertEqual(res["query_json"]["opciones"]["top_k"], 8)
+                self.assertEqual(res["query_json"]["opciones"]["top_k"], 12)
 
 
 class UmbralDelReranker(unittest.TestCase):

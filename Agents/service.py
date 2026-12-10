@@ -7,7 +7,7 @@ import time
 from collections import OrderedDict
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
-from threading import Lock
+from threading import Lock, Thread
 from typing import Annotated
 from uuid import uuid4
 
@@ -34,7 +34,11 @@ except ImportError:
     recuperar_evidencias = None
 
 USE_REAL_AGENT2 = os.getenv("USE_REAL_AGENT2", "0").lower() in ("1", "true", "yes")
-FALLBACK_EXTRACTIVO = os.getenv("ARSOFT_FALLBACK_EXTRACTIVO", "1").lower() in ("1", "true", "yes")
+FALLBACK_EXTRACTIVO = os.getenv("ARSOFT_FALLBACK_EXTRACTIVO", "0").lower() in ("1", "true", "yes")
+
+
+BOLETINES_POR_CONSULTA = 3
+_RE_DOCUMENTO = re.compile(r"\bHTM240-[A-Z]{3}-\d{3}\b", re.IGNORECASE)
 
 
 def consultar_agente2_real(query: dict) -> dict:
@@ -68,7 +72,33 @@ def consultar_agente2_real(query: dict) -> dict:
     tipo = validos.get("tipo_documento")
     if "tipo_documento" in descartados or tipo == "manual" or tipo in UNINDEXED_DOCUMENT_TYPES:
         filtros["tipo_documento"] = None
-    return recuperar_evidencias({**query, "texto_busqueda": texto, "filtros": filtros})
+    filtros["codigos"] = []
+    # «HTM240-PRC-003 versión 1.0» es la edición de un documento, no la versión del vehículo.
+    nombra_documento = bool(_RE_DOCUMENTO.search(f"{texto} {pregunta or ''}"))
+    if nombra_documento:
+        filtros["version"] = None
+    opciones = {**(query.get("opciones") or {}), "inferir_filtros": [] if nombra_documento else ["version"]}
+    consulta = {**query, "texto_busqueda": texto, "filtros": filtros, "opciones": opciones}
+    respuesta = recuperar_evidencias(consulta)
+
+    nombradas = {v.upper() for v in re.findall(r"\bV[12]\.\d\b", texto, re.IGNORECASE)}
+    version = filtros.get("version") or (nombradas.pop() if len(nombradas) == 1 else None)
+    if version and not nombra_documento and respuesta.get("estado") != "error":
+        # Los boletines explican qué cambia entre versiones: el filtro de versión los ocultaba.
+        extra = recuperar_evidencias({**consulta, "filtros": {**filtros, "version": None, "tipo_documento": "boletin"},
+                                      "opciones": {**opciones, "inferir_filtros": [],
+                                                   "top_k": BOLETINES_POR_CONSULTA}})
+        presentes = {e["chunk_id"] for e in respuesta.get("evidencias") or []}
+        nuevas = [e for e in (extra.get("evidencias") or [])[:BOLETINES_POR_CONSULTA] if e["chunk_id"] not in presentes]
+        if nuevas:
+            respuesta = {**respuesta, "evidencias": list(respuesta.get("evidencias") or []) + nuevas}
+            if respuesta.get("estado") in ("sin_evidencia", "insuficiente"):
+                respuesta["estado"] = "suficiente"
+    # Con doce fragmentos casi siempre hay varios componentes o versiones: el redactor los
+    # distingue por la cita, en vez de preguntar al técnico antes de contestar.
+    if respuesta.get("estado") == "ambiguo":
+        respuesta = {**respuesta, "estado": "suficiente", "campo_ambiguo": None}
+    return respuesta
 
 
 CATALOGO_TTL_SECONDS = 300
@@ -110,6 +140,8 @@ def codigos_componentes_catalogo() -> set | None:
 def _crear_agente(cid: str) -> Agente1:
     """Construye un Agente1 con fallback extractivo configurable y memoria restaurada."""
     agent = Agente1(conversacion_id=cid, fallback_extractivo=FALLBACK_EXTRACTIVO)
+    # Con el clúster, un segundo modelo comprueba cada frase contra el fragmento que cita.
+    agent.juez = getattr(agent, "cliente_cluster", None) is not None
     if USE_REAL_AGENT2 and recuperar_evidencias is not None:
         agent.proveedor_catalogo_componentes = codigos_componentes_catalogo
     # CTR-007: Restauración automática de memoria desde Backend si existen turnos previos
@@ -162,6 +194,9 @@ async def cleanup_sessions() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     task = asyncio.create_task(cleanup_sessions())
+    if USE_REAL_AGENT2 and recuperar_evidencias is not None:
+        # Carga BGE-M3 y el reranker al arrancar: la primera consulta tardaba 30-40 s.
+        Thread(target=_salud_agente2, daemon=True).start()
     try:
         yield
     finally:

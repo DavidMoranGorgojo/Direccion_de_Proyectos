@@ -364,8 +364,9 @@ class PreprocesadorAutomocion:
 # 3. PROMPT DEL SISTEMA CON FEW-SHOTS (CTR-004)
 # ============================================================================
 # Medido con las 40 preguntas de CJ-02 (10-12-2026): el documento esperado llegaba al redactor
-# en 18 de 36 con 3 fragmentos y umbral 0,45, y en 24 de 36 con 8 sin umbral.
-FRAGMENTOS_POR_CONSULTA = 8
+# en 18 de 36 con 3 fragmentos y umbral 0,45; en 24 con 8 sin umbral; en 31 con 12 y sin
+# inferir filtros de código ni componente.
+FRAGMENTOS_POR_CONSULTA = 12
 
 SYSTEM_PROMPT_AGENTE1 = """
 Eres el Agente 1 de un asistente de taller que solo trata UN sistema: la gestión térmica
@@ -509,6 +510,7 @@ class Agente1:
     def __init__(self, base_url: str = OLLAMA_URL, modelo: str = MODELO_LLM, max_turnos: int = 6, conversacion_id: str = "c-0001", timeout_s: Optional[float] = None, cliente_backend: Optional[Any] = None, modelo_redactor: Optional[str] = None, fallback_extractivo: bool = False, cliente_cluster: Optional[Any] = None):
         self.modelo = modelo
         self.modelo_redactor = modelo_redactor or os.environ.get("OLLAMA_MODEL_REDACTOR") or self.modelo
+        self.juez = False
         self.fallback_extractivo = bool(fallback_extractivo or os.environ.get("AGENTE1_FALLBACK_EXTRACTIVO", "0").lower() in ("1", "true", "yes"))
         self.base_url = base_url
         self.max_turnos = max_turnos
@@ -1363,16 +1365,41 @@ Eres el Redactor Técnico del asistente de taller (Reto ARSOFT).
 Responde a la consulta del técnico usando ÚNICAMENTE las evidencias proporcionadas.
 La respuesta se verifica automáticamente frase a frase.
 
+CÓMO RESPONDER:
+1. Contesta primero y directamente lo que se pregunta, con todos los datos pedidos (valores,
+   componentes, pasos o condiciones). No copies fichas enteras ni añadas lo que no se pide.
+2. Si la consulta indica una versión del vehículo, usa lo que aplique a esa versión. Si un
+   boletín (BOL) corrige un manual, plan, catálogo o procedimiento, prevalece el boletín.
+3. Si el dato cambia según la versión y no se ha indicado, da cada valor con su versión y
+   pide al técnico que confirme la suya.
+4. No uses un documento sustituido u obsoleto como dato vigente. Si preguntan por él o por un
+   dato antiguo, di que está sustituido y cuál es el dato vigente.
+
 REGLAS DE CERO ALUCINACIÓN:
-1. Cada frase con contenido técnico termina con la cita del fragmento que la respalda entre
-   corchetes, p. ej. [HTM240-MAN-001@1.1_p42_1]. Si combina dos fragmentos, cita los dos: [id1, id2].
-2. Cita solo identificadores de la lista de evidencias.
-3. Puedes reformular, pero conserva exactamente los valores, unidades, tolerancias, códigos,
-   versiones, negaciones y condiciones (p. ej. «solo en frío»).
-4. No añadas nada que no figure en las evidencias. Si falta un dato pedido, escribe
+5. Cada frase con contenido técnico termina con la cita del fragmento que la respalda entre
+   corchetes, p. ej. [HTM240-MAN-001@1.1_p42_1]. Si combina dos fragmentos: [id1, id2].
+6. Cita solo identificadores de la lista de evidencias.
+7. Conserva exactamente los valores, unidades, tolerancias, códigos, versiones, negaciones y
+   condiciones (p. ej. «solo en frío»).
+8. No añadas nada que no figure en las evidencias. Si falta uno de los datos pedidos, escribe
    «no indicado en la documentación».
-5. Responde de forma breve y directa. Si hay precauciones de seguridad en las evidencias,
-   inclúyelas. No escribas una sección de fuentes: el sistema las muestra aparte.
+9. Si ninguna evidencia contesta a la consulta, responde exactamente SIN_DATOS.
+10. Sé breve. Incluye las precauciones de seguridad que apliquen. No escribas una sección de
+    fuentes: el sistema las muestra aparte.
+"""
+
+
+PROMPT_JUEZ = """
+Eres el verificador de un asistente de taller. Recibes la consulta del técnico, unos fragmentos
+de documentación y afirmaciones numeradas, cada una con los fragmentos que cita.
+Una afirmación está respaldada si se deduce de los fragmentos que cita: valen las paráfrasis y
+las conclusiones directas (comparar una medida del técnico con un rango, aplicar una condición
+o una corrección de un boletín).
+No está respaldada si cambia cifras, unidades, versiones, componentes, negaciones o
+condiciones, si dice lo contrario que el fragmento o si añade algo que el fragmento no dice.
+Los datos que aporta el técnico en la consulta describen su caso; no prueban nada sobre la
+documentación. Ante la duda, no está respaldada.
+Responde SOLO con JSON: {"no_respaldadas": [números]} (lista vacía si todas lo están).
 """
 
 
@@ -1508,8 +1535,12 @@ def _es_encabezado(linea: str) -> bool:
     return marcado and 0 < len(palabras) <= 5
 
 
-def _oracion_respaldada(oracion: str, citadas: List[Dict[str, Any]]) -> Optional[bool]:
-    """True si la oración está respaldada, False si no, None si no contiene afirmación."""
+def _oracion_respaldada(oracion: str, citadas: List[Dict[str, Any]],
+                        pregunta: Optional[str] = None) -> Optional[bool]:
+    """True si la oración está respaldada, False si no, None si no contiene afirmación.
+
+    Con ``pregunta`` solo se exigen los datos exactos (el sentido lo comprueba el juez) y se
+    admiten además los que aporta el técnico y los metadatos del fragmento citado."""
     claim = _analizar(_RE_LISTA_PREFIJO.sub("", oracion))
     contenido = claim["palabras"] | claim["numeros"] | claim["ids"] | claim["versiones"]
     if not contenido:
@@ -1529,10 +1560,16 @@ def _oracion_respaldada(oracion: str, citadas: List[Dict[str, Any]]) -> Optional
             union[k] |= set().union(*(m[k] for m in meta))
         union["palabras"] |= {_raiz(p) for p in _PALABRAS_FUENTE}
 
+    if pregunta is not None:
+        for extra in [_analizar(pregunta)] + [_analizar(_texto_metadatos(ev)) for ev in citadas]:
+            for k in ("numeros", "ids", "versiones"):
+                union[k] |= extra[k]
     # 1. Cifras, identificadores, versiones y comparadores: exactos.
     for clave in ("numeros", "ids", "versiones", "comparadores"):
         if not claim[clave] <= union[clave]:
             return False
+    if pregunta is not None:
+        return True
     # 2. Cobertura mínima de las palabras de contenido.
     if claim["palabras"]:
         cubiertas = len(claim["palabras"] & union["palabras"]) / len(claim["palabras"])
@@ -1559,7 +1596,23 @@ def _oracion_respaldada(oracion: str, citadas: List[Dict[str, Any]]) -> Optional
     return True
 
 
-def verificar_respaldo_extractivo(texto: str, evidencias: list) -> bool:
+_RE_CITAS_SEGUIDAS = re.compile(r"\]\s*[,;]?\s*\[")
+_RE_FALTA_DATO = re.compile(r"\bno\b.{0,40}\b(?:indica|especifica|recoge|menciona|detalla|figura|incluye)\w*\b"
+                            r".{0,80}")
+
+
+def _solo_declara_ausencia(oracion: str, estricto: bool) -> bool:
+    """La frase solo dice que un dato no está en la documentación: no afirma nada verificable."""
+    canonica = _canonizar(oracion)
+    if _RE_NO_INDICADO.search(canonica):
+        return True
+    rasgos = _analizar(oracion)
+    return (not estricto and "documentacion" in canonica and bool(_RE_FALTA_DATO.search(canonica))
+            and not (rasgos["numeros"] | rasgos["ids"] | rasgos["versiones"]))
+
+
+def verificar_respaldo_extractivo(texto: str, evidencias: list, pregunta: Optional[str] = None,
+                                  afirmaciones_citadas: Optional[list] = None) -> bool:
     """Verificación determinista y conservadora del respaldo de cada afirmación.
 
     Cada oración con contenido debe terminar en una cita a evidencias recuperadas y estar
@@ -1573,30 +1626,74 @@ def verificar_respaldo_extractivo(texto: str, evidencias: list) -> bool:
         return False
     por_id = {e["chunk_id"]: e for e in evidencias}
     lineas = [l for l in texto.splitlines() if not _es_encabezado(l)]
-    texto = "\n".join(lineas)
+    texto = _RE_CITAS_SEGUIDAS.sub(", ", "\n".join(lineas))
+    estricto = pregunta is None
     posicion = 0
     afirmaciones = 0
+    correcto = True
     for cita in _RE_CITA_BLOQUE.finditer(texto):
         crudo = texto[posicion:cita.start()]
         ids = list(dict.fromkeys(c.strip() for c in cita.group(1).split(",")))
         if any(cid not in por_id for cid in ids):
             return False
         for oracion in _dividir_oraciones(crudo):
-            if _RE_NO_INDICADO.search(_canonizar(oracion)):
+            if _solo_declara_ausencia(oracion, estricto):
                 continue
-            resultado = _oracion_respaldada(oracion, [por_id[cid] for cid in ids])
+            resultado = _oracion_respaldada(oracion, [por_id[cid] for cid in ids], pregunta)
             if resultado is False:
-                return False
+                correcto = False
             if resultado:
                 afirmaciones += 1
+                if afirmaciones_citadas is not None:
+                    afirmaciones_citadas.append((oracion.strip(" .,;"), ids))
         posicion = cita.end()
     for oracion in _dividir_oraciones(texto[posicion:]):
-        if _RE_NO_INDICADO.search(_canonizar(oracion)):
+        if _solo_declara_ausencia(oracion, estricto):
             continue
         rasgos = _analizar(oracion)
         if rasgos["palabras"] | rasgos["numeros"] | rasgos["ids"] | rasgos["versiones"]:
             return False
-    return afirmaciones > 0
+    return correcto and afirmaciones > 0
+
+
+def _juzgar(pregunta: str, afirmaciones: list, evidencias: list, agente: "Agente1") -> Optional[list]:
+    """Pide al modelo rápido las afirmaciones sin respaldo. None si no contesta como se pide."""
+    por_id = {e["chunk_id"]: e for e in evidencias}
+    citados = list(dict.fromkeys(cid for _, ids in afirmaciones for cid in ids))
+    fragmentos = "\n\n".join(f"FRAGMENTO [{cid}] {_cabecera(por_id[cid])}\n{por_id[cid]['texto']}"
+                             for cid in citados)
+    lista = "\n".join(f"{n}. {frase} [{', '.join(ids)}]" for n, (frase, ids) in enumerate(afirmaciones, 1))
+    mensajes = [{"role": "system", "content": PROMPT_JUEZ},
+                {"role": "user", "content": f"CONSULTA: {pregunta}\n\n{fragmentos}\n\nAFIRMACIONES:\n{lista}"}]
+    deadline = agente._deadline_llm or (time.monotonic() + agente.timeout_s)
+    try:
+        salida = agente._consultar_cluster(mensajes, "rapido", deadline)
+        malas = json.loads(re.search(r"\{.*\}", salida, re.S).group(0))["no_respaldadas"]
+        if not isinstance(malas, list):
+            return None
+        return [afirmaciones[int(n) - 1][0] for n in malas]
+    except Exception as exc:
+        logger.warning("El verificador no devolvió un veredicto utilizable (%s).", type(exc).__name__)
+        return None
+
+
+def _comprobar_respaldo(pregunta: str, texto: str, evidencias: list, agente: "Agente1") -> tuple:
+    """(respaldada, frases rechazadas). Sin juez, solo las reglas deterministas."""
+    if not getattr(agente, "juez", False):
+        return verificar_respaldo_extractivo(texto, evidencias), []
+    afirmaciones: list = []
+    if not verificar_respaldo_extractivo(texto, evidencias, pregunta, afirmaciones):
+        return False, []
+    malas = _juzgar(pregunta, afirmaciones, evidencias, agente)
+    return malas == [], malas or []
+
+
+def _cabecera(ev: Dict[str, Any]) -> str:
+    meta = ev.get("metadata") or {}
+    versiones = ", ".join(str(v) for v in meta.get("versiones") or []) or "-"
+    return (f"(Doc: {meta.get('documento', 'Manual')}, Sección: {meta.get('seccion', '-')}, "
+            f"Pág: {meta.get('pagina', '-')})\nVersiones del vehículo: {versiones} · "
+            f"Estado: {ev.get('estado_documento', 'vigente')}")
 
 
 _RE_CODIGO_PREGUNTA = re.compile(r"\b[A-Za-z]{2,}\d*(?:-[A-Za-z0-9]+)*-\d+[A-Za-z0-9]*\b")
@@ -1700,11 +1797,7 @@ def _redactar_respuesta_con_verificacion(
     for i, ev in enumerate(evidencias, 1):
         cid = ev.get("chunk_id", f"chunk_{i:02d}")
         txt = ev.get("texto", "")
-        meta = ev.get("metadata", {})
-        doc = meta.get("documento", "Manual")
-        sec = meta.get("seccion", "-")
-        pag = meta.get("pagina", "-")
-        bloques.append(f"EVIDENCIA [{cid}] (Doc: {doc}, Sección: {sec}, Pág: {pag}):\n{txt}")
+        bloques.append(f"EVIDENCIA [{cid}] {_cabecera(ev)}\n{txt}")
 
     contexto_evidencias = "\n\n".join(bloques)
 
@@ -1744,7 +1837,7 @@ def _redactar_respuesta_con_verificacion(
         }
 
     check_1 = verificar_citas(respuesta_1, evidencias)
-    check_1["respaldo_extractivo"] = verificar_respaldo_extractivo(respuesta_1, evidencias)
+    check_1["respaldo_extractivo"], rechazadas = _comprobar_respaldo(pregunta, respuesta_1, evidencias, agente)
     check_1["valido"] = check_1["valido"] and check_1["respaldo_extractivo"]
     if check_1["valido"]:
         texto_final = f"{aviso_obsoleto}\n\n{respuesta_1}" if aviso_obsoleto else respuesta_1
@@ -1767,13 +1860,14 @@ def _redactar_respuesta_con_verificacion(
             "content": f"ALERTA: {_motivo_fallo_verificacion(check_1)} "
                        f"Corrige la respuesta: cada frase debe terminar con la cita del fragmento que la respalda, "
                        f"conservando exactamente valores, negaciones y condiciones. Chunks válidos: {chunks_validos_lista}."
+                       + ("".join(f"\nFrase sin respaldo (corrígela o elimínala): {f}" for f in rechazadas))
         }
     ]
 
     respuesta_2 = agente._consultar_llm(mensajes_reintento, **kw_llm)
     if respuesta_2:
         check_2 = verificar_citas(respuesta_2, evidencias)
-        check_2["respaldo_extractivo"] = verificar_respaldo_extractivo(respuesta_2, evidencias)
+        check_2["respaldo_extractivo"] = _comprobar_respaldo(pregunta, respuesta_2, evidencias, agente)[0]
         check_2["valido"] = check_2["valido"] and check_2["respaldo_extractivo"]
         if check_2["valido"]:
             texto_final = f"{aviso_obsoleto}\n\n{respuesta_2}" if aviso_obsoleto else respuesta_2
@@ -2076,21 +2170,26 @@ def resolver_evidencias(pregunta: str, respuesta_a2: dict, agente: Agente1, *, v
                 "fuentes": [], "campo_aclaracion": campo}
     if estado in {"sin_evidencia", "insuficiente"} or not evidencias:
         return {"estado": "sin_evidencia", "texto": "No se ha encontrado información en la documentación disponible.", "fuentes": []}
-    if version:
+    nombra_documento = bool(re.search(r"\bHTM240-[A-Z]{3}-\d{3}\b", pregunta, re.IGNORECASE))
+    if version and not nombra_documento:
+        # Un boletín de otra versión puede ser el que explica qué ocurre en la pedida.
         compatibles = [e for e in evidencias if version in e["metadata"].get("versiones", [])
-                       or e["metadata"].get("version") == version]
+                       or e["metadata"].get("version") == version
+                       or "-BOL-" in str(e["metadata"].get("documento", ""))]
         if not compatibles:
             return {"estado": "error", "texto": "Las evidencias no corresponden a la versión solicitada.", "fuentes": []}
         evidencias = compatibles
     vigentes = [e for e in evidencias if not es_obsoleta(e, version)]
     if estado == "solo_obsoleto" and vigentes:
         return {"estado": "error", "texto": "Estado de obsolescencia incoherente en Agente 2.", "fuentes": []}
-    seleccion = vigentes or evidencias
+    # Si preguntan por un documento concreto, también hay que ver el que está sustituido.
+    seleccion = evidencias if nombra_documento else (vigentes or evidencias)
     listas_versiones = [set(e["metadata"].get("versiones") or []) for e in seleccion]
     comparten_version_vehiculo = all(listas_versiones) and bool(set.intersection(*listas_versiones))
     versiones = {e["metadata"]["version"] for e in seleccion if e["metadata"].get("version")}
     versiones_nombradas = PreprocesadorAutomocion.procesar(pregunta)["versiones_detectadas"]
-    if (not version and len(versiones_nombradas) < 2 and not comparten_version_vehiculo
+    if (not getattr(agente, "juez", False)
+            and not version and len(versiones_nombradas) < 2 and not comparten_version_vehiculo
             and len(versiones) > 1 and len({e["texto"] for e in seleccion}) > 1):
         return {"estado": "aclaracion", "texto": "¿Qué versión necesitas consultar (" + ", ".join(sorted(versiones)) + ")?",
                 "fuentes": [], "campo_aclaracion": "version"}
