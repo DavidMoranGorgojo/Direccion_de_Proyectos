@@ -112,14 +112,17 @@ Con base de datos real aislada (`arsoft_test`), batería completa por rama:
 
 ## 7. Falta por hacer (en orden)
 
-1. Integrar las ramas en las tres conjuntas, pasar los tests y la revisión con Haiku.
+Hecho el 10-12 (noche): ramas conjuntas, revisión con Haiku, verificador, tres testigos y prueba de las pantallas
+nuevas en la aplicación real, manejada por script (Backend de cada rama contra una copia de la base).
+
+1. **Probar a mano** la voz (micrófono) y dar un repaso visual a las pantallas.
 2. Arreglar los 3 tests de integración que vienen de antes.
-3. **Probar en la app:** voz (ya existía, `Frontend/services/speech.py`), pulgares, emoji de usuario, citas numeradas y las seis pantallas nuevas. Ojo: `arrancar.sh` copia solo `mejoras-agentes`; para probar funcionalidades hay que ajustarlo a la rama conjunta.
-4. Resolver lo pendiente del apartado 6b.
-5. Revisar tiempos frente a la especificación (25 s / 10 s) y ajustar los 210 s.
-6. Valorar PR #79 y decidir cómo subir.
-7. **Despliegue local / on-prem:** al final (el Agente 1 ya admite Ollama; falta medir la precisión).
-8. Descartadas o aparcadas: multilingüe (el verificador está en español) y reconocimiento de testigos por imagen (no se sabe si Legio tiene modelo con visión).
+3. Revisar tiempos frente a la especificación (25 s / 10 s) y ajustar los 210 s.
+4. Valorar PR #79 y decidir cómo subir.
+5. **Despliegue local / on-prem:** al final (el Agente 1 ya admite Ollama; falta medir la precisión).
+6. Descartadas o aparcadas: multilingüe y reconocimiento de testigos por imagen.
+
+El visor dibuja las páginas en el hilo de la interfaz: 0,07 s para el documento mayor del corpus; no se ha cambiado.
 
 ## 8. Cambios y decisiones que comentar con el equipo
 
@@ -129,7 +132,7 @@ Con base de datos real aislada (`arsoft_test`), batería completa por rama:
 - **El corpus se contradice en la presión del circuito motor:** MAN-001 1,0-1,6 bar; CAT-001 (CMP-23) 1,4-2,0; DTC-001 activa código fuera de 0,6-1,8. El simulador usa MAN-001.
 - **CJ02-005 del banco está mal:** espera 60.000 km; `MNT-001 v1.1` fija 30.000 km / 24 meses.
 - Criticidad se calcula en el Frontend para no cambiar CTR-001; las tablas están copiadas de los documentos. Que no haya distintivo no significa que no sea urgente.
-- Incidencias: hoy el autor puede marcar la suya como resuelta; decidir si solo admin.
+- Incidencias: la resuelve su autor; el administrador solo si el autor se borró.
 - Endpoints nuevos (`/metricas`, `/incidencias`, `/documentos`, `/procedimientos`) sin contrato CTR.
 
 ## 9. Cómo ejecutar y medir
