@@ -23,9 +23,11 @@ from .conocimiento import router as knowledge
 from .documentos import router as documentos
 from .historial import ConversacionAjena, guardar_turno, reservar_chat
 from .historial import router as historial
+from .incidencias import router as incidencias
 from . import limite_consultas
 from .links import connect, service_access, service_headers
 from .procedimientos import router as procedimientos
+from .metricas import router as metricas
 from .registro import registrar
 from .registro import router as registro
 from .sesiones import router as sesiones
@@ -64,10 +66,12 @@ app.include_router(knowledge)
 app.include_router(crear_router_vectorial(connect, service_access))  # POST /conocimiento/vectorial (CTR-002)
 app.include_router(sesiones)
 app.include_router(historial)
+app.include_router(incidencias)
 app.include_router(registro)
 app.include_router(valoracion)  # POST /valoracion (CTR-001)
 app.include_router(documentos)  # GET /documentos/{codigo}: PDF para el visor de fuentes
 app.include_router(procedimientos)  # GET /procedimientos (modo guiado)
+app.include_router(metricas)  # GET /metricas (panel de administrador)
 
 
 @app.get("/", include_in_schema=False)

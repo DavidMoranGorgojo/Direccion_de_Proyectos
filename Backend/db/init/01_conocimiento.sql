@@ -145,3 +145,26 @@ CREATE TABLE IF NOT EXISTS aplicacion.valoracion (
     actualizado_en  TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (usuario_id, trace_id)
 );
+
+-- Incidencias: conversaciones escaladas a un especialista (docs/INCIDENCIAS.md). La conversación se copia
+-- al escalar y no hay clave foránea al chat: borrar el chat o el usuario no borra el histórico.
+CREATE TABLE IF NOT EXISTS aplicacion.incidencia (
+    id              BIGSERIAL   PRIMARY KEY,
+    usuario_id      BIGINT      REFERENCES aplicacion.usuario (id) ON DELETE SET NULL,
+    conversacion_id TEXT        NOT NULL,
+    conversacion    JSONB       NOT NULL,              -- [{role, contenido, estado, codigo_error, fuentes, timestamp}]
+    comentario      TEXT        NOT NULL DEFAULT '',   -- notas del técnico al escalar
+    resumen         TEXT        NOT NULL,
+    estado          TEXT        NOT NULL DEFAULT 'abierta' CHECK (estado IN ('abierta', 'en_curso', 'resuelta')),
+    causa           TEXT        NOT NULL DEFAULT '',
+    solucion        TEXT        NOT NULL DEFAULT '',
+    resuelta_por    BIGINT      REFERENCES aplicacion.usuario (id) ON DELETE SET NULL,
+    creada_en       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    actualizada_en  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    resuelta_en     TIMESTAMPTZ,
+    CHECK (estado <> 'resuelta' OR (causa <> '' AND solucion <> ''))
+);
+-- Como mucho una incidencia sin resolver por conversación
+CREATE UNIQUE INDEX IF NOT EXISTS incidencia_una_pendiente
+    ON aplicacion.incidencia (conversacion_id) WHERE estado <> 'resuelta';
+CREATE INDEX IF NOT EXISTS incidencia_por_usuario ON aplicacion.incidencia (usuario_id, creada_en DESC);

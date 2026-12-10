@@ -15,6 +15,9 @@ import xml.etree.ElementTree as ET
 
 def setup_qt_harness() -> None:
     """Configura los módulos mock de PySide6 en sys.modules si no están cargados."""
+    # Una sola vez: recrear el doble dejaba a las ventanas ya importadas con las clases anteriores.
+    if getattr(sys.modules.get("PySide6.QtWidgets"), "ARSOFT_DOBLE", False):
+        return
     # Módulos a crear o sobreescribir
     pyside6 = sys.modules.get("PySide6", types.ModuleType("PySide6"))
     qt_core = types.ModuleType("PySide6.QtCore")
@@ -699,6 +702,7 @@ def setup_qt_harness() -> None:
     qt_widgets.QFrame = QFrame
     qt_widgets.QSizePolicy = QSizePolicy
     qt_widgets.QMessageBox = QMessageBox
+    qt_widgets.ARSOFT_DOBLE = True
     qt_widgets.QInputDialog = QInputDialog
     qt_widgets.QApplication = QApplication
 
