@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QLabel, QListWidget, QListWidgetItem, QMainWindow
 from components.chat_message import ChatMessage
 from components.conversation_item import ConversationItem
 from models.conversation import Conversation
+from models.criticality import de_conversacion
 from models.dates import parse
 from models.message import ROLE_USER, Message
 from models.response import Response
@@ -344,7 +345,7 @@ class MainWindow(QMainWindow):
             self._empty = None
 
     def _add_bubble(self, m: Message) -> ChatMessage:
-        row = ChatMessage(m)
+        row = ChatMessage(m, criticidad=de_conversacion(self.current.messages, m))
         if row.btn_up is not None:                # respuesta valorable (estado "respuesta" con trace_id)
             row.rating_requested.connect(lambda util, r=row, msg=m: self._rate(r, msg, util))
         self._insert_row(row)
