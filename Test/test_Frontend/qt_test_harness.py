@@ -252,6 +252,9 @@ def setup_qt_harness() -> None:
         def show(self):
             self._visible = True
 
+        def showMaximized(self):
+            self._visible = self._maximizada = True
+
         def hide(self):
             self._visible = False
 

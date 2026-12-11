@@ -759,6 +759,7 @@ class TestAppFlow(unittest.TestCase):
         """Al iniciar la aplicación, se muestra la ventana de inicio de sesión."""
         self.app_flow.start()
         self.assertTrue(self.app_flow.login._visible)
+        self.assertTrue(self.app_flow.login._maximizada)
         self.assertIsNone(self.app_flow.chat)
 
     def test_app_flujo_login_a_chat_y_logout(self):
@@ -776,6 +777,7 @@ class TestAppFlow(unittest.TestCase):
         self.assertIsNotNone(self.app_flow.chat)
         self.assertEqual(self.app_flow.chat.username, "mecanico_jefe")
         self.assertTrue(self.app_flow.chat._visible)
+        self.assertTrue(self.app_flow.chat._maximizada)
         self.assertFalse(self.app_flow.login._visible)
 
         # 2. Cierre de sesión (logout)

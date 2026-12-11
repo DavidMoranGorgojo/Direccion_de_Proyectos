@@ -19,14 +19,14 @@ class App:
         self.chat: MainWindow | None = None
 
     def start(self) -> None:
-        self.login.show()
+        self.login.showMaximized()
 
     def _on_login(self, res) -> None:
         session.start(res.user, res.token, res.user_id, res.rol)
         self.chat = MainWindow(res.user)
         self.chat.logged_out.connect(self._on_logout)
         modo_guiado.instalar(self.chat)
-        self.chat.show()
+        self.chat.showMaximized()
         self.login.hide()
 
     def _on_logout(self) -> None:
@@ -36,7 +36,7 @@ class App:
             chat.close()
             chat.deleteLater()
         self.login.reset()
-        self.login.show()
+        self.login.showMaximized()
 
 
 def traducir(app: QApplication) -> None:
