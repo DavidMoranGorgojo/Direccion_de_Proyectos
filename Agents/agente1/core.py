@@ -1067,7 +1067,7 @@ class Agente1:
                 return {"estado": "error", "mensaje": "El campo filtros no cumple CTR-004."}
 
             # Incorporar códigos detectados por regex deterministamente
-            codigos_existentes = filtros.get("codigos", [])
+            codigos_existentes = filtros.get("codigos") or []   # el modelo escribe null si no hay
             if not isinstance(codigos_existentes, list) or any(not isinstance(c, str) for c in codigos_existentes):
                 return {"estado": "error", "mensaje": "El campo codigos no cumple CTR-004."}
             filtros["codigos"] = list(dict.fromkeys(codigos_existentes + codigos_detectados))
@@ -1569,9 +1569,15 @@ def _raiz(palabra: str) -> str:
     return palabra[:5] if len(palabra) > 5 else palabra
 
 
+# «HTM240-DIA-001 > 4.3» es documento y apartado, no un «mayor que».
+_RE_RUTA_APARTADO = re.compile(r"(\b[a-z]+\d*-[a-z]+-\d+)\s*>\s*(?=\d)")
+# Un «2.» suelto es la numeración de una lista que quedó separada de su paso.
+_RE_NUMERO_DE_LISTA = re.compile(r"\W*\d{1,2}[.)]\W*")
+
+
 def _analizar(texto: str) -> Dict[str, set]:
     """Rasgos verificables de un texto: identificadores, versiones, números, palabras y comparadores."""
-    t = _canonizar(texto)
+    t = _RE_RUTA_APARTADO.sub(r"\1 ", _canonizar(texto))
     ids = set(_RE_ID_TECNICO.findall(t))
     versiones = set(_RE_VERSION_TOKEN.findall(t))
     resto = _RE_VERSION_TOKEN.sub(" ", _RE_ID_TECNICO.sub(" ", t))
@@ -1609,6 +1615,8 @@ def _oracion_respaldada(oracion: str, citadas: List[Dict[str, Any]],
 
     Con ``pregunta`` solo se exigen los datos exactos (el sentido lo comprueba el juez) y se
     admiten además los que aporta el técnico y los metadatos del fragmento citado."""
+    if _RE_NUMERO_DE_LISTA.fullmatch(oracion):
+        return None
     claim = _analizar(_RE_LISTA_PREFIJO.sub("", oracion))
     contenido = claim["palabras"] | claim["numeros"] | claim["ids"] | claim["versiones"]
     if not contenido:
@@ -1920,14 +1928,37 @@ def _respuesta_fallback_extractiva(pregunta: str, evidencias: list, agente: Agen
             "verificacion": {**check_ext, "modo": "extractivo"}, "reintentos": reintentos}
 
 
+# Dónde empieza una frase: principio de línea (tras la viñeta) o tras el punto de la anterior.
+_RE_INICIO_FRASE = re.compile(r"(?m)^[ \t]*(?:(?:[-*•]|\d+[.)])[ \t]+)?|(?:(?<=[.!?])|(?<=\]\.))[ \t]+(?=[A-ZÁÉÍÓÚÑ¿¡])")
+
+
+def _marcar_casos_antiguos(texto: str) -> str:
+    """Una frase apoyada solo en el historial (HIS) es lo que pasó en otro vehículo, no lo documentado:
+    si no lo dice, se le antepone. Solo toca la presentación, después de verificar."""
+    marcas = []
+    for cita in _RE_CITA_BLOQUE.finditer(texto):
+        if not all("-HIS-" in c.upper() for c in cita.group(1).split(",")):
+            continue
+        antes = texto[:cita.start()].rstrip(" \t.")
+        inicios = [m.end() for m in _RE_INICIO_FRASE.finditer(antes)]
+        inicio = inicios[-1] if inicios else 0
+        if not re.search(r"\bcasos?\b|-CASO-", antes[inicio:], re.IGNORECASE):
+            marcas.append(inicio)
+    for inicio in sorted(set(marcas), reverse=True):
+        texto = f"{texto[:inicio]}En un caso anterior: {texto[inicio:]}"
+    return texto
+
+
 def redactar_respuesta_con_verificacion(pregunta: str, evidencias: list, agente: Agente1,
                                         aviso_obsoleto: Optional[str] = None) -> dict:
     if not isinstance(evidencias, list) or any(not evidencia_valida(e) for e in evidencias):
         return {"estado": "error", "texto": "Evidencias de Agente 2 inválidas.", "fuentes": []}
     try:
         with agente.presupuesto_llm():
-            return _avisar_si_cita_sustituida(
-                _redactar_respuesta_con_verificacion(pregunta, evidencias, agente, aviso_obsoleto), evidencias)
+            resultado = _redactar_respuesta_con_verificacion(pregunta, evidencias, agente, aviso_obsoleto)
+            if resultado.get("estado") == "respuesta":
+                resultado["texto"] = _marcar_casos_antiguos(resultado["texto"])
+            return _avisar_si_cita_sustituida(resultado, evidencias)
     except Exception as exc:
         logger.error("Fallo del modelo redactor (%s).", type(exc).__name__)
         res_ext = _respuesta_fallback_extractiva(pregunta, evidencias, agente, aviso_obsoleto, reintentos=1)
