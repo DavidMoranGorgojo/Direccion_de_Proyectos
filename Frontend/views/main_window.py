@@ -99,6 +99,8 @@ class MainWindow(QMainWindow):
         self._audio_sample_rate = 0
         self._audio_capture_error = ""
         self._sounddevice = None
+        self._ondas = None                      # barras de volumen; se crean al grabar
+        self._audio_level = 0.0
         self._rating_workers: list[api.RatingWorker] = []
         self._history_action_worker: api.HistoryActionWorker | None = None
         self.incidencias = IncidentsFeature(self)   # escalado e histórico
@@ -472,6 +474,21 @@ class MainWindow(QMainWindow):
         self.btn_mic.setText("■")
         self.btn_mic.setToolTip("Detener y transcribir")
         self.btn_send.setEnabled(False)
+        self._ondas_empezar()
+
+    def _ondas_empezar(self) -> None:
+        """Mientras se graba, las barras ocupan el sitio del texto."""
+        try:
+            from components.ondas import OndasVoz
+            caja = self.prompt.parentWidget().layout()
+            if self._ondas is None:
+                self._ondas = OndasVoz(lambda: self._audio_level)
+                caja.insertWidget(caja.indexOf(self.prompt), self._ondas, 1)
+        except (ImportError, AttributeError):   # sin barras se graba igual
+            return
+        self._audio_level = 0.0
+        self.prompt.hide()
+        self._ondas.empezar()
 
     def _on_audio_chunk(self, data, _frames, _time_info, _status) -> None:
         # Un aviso puntual de PortAudio (p. ej. overflow) no invalida lo grabado: solo el límite de tamaño.
@@ -483,6 +500,9 @@ class MainWindow(QMainWindow):
             return
         self._audio_chunks.append(chunk)
         self._audio_bytes += len(chunk)
+        if self._ondas is not None:             # lo lee el hilo de la interfaz
+            from components.ondas import nivel_audio
+            self._audio_level = nivel_audio(chunk)
 
     def _stop_recording(self) -> None:
         stream, self._audio_stream = self._audio_stream, None
@@ -522,6 +542,9 @@ class MainWindow(QMainWindow):
         worker.start()
 
     def _reset_microphone_button(self) -> None:
+        if self._ondas is not None:
+            self._ondas.parar()
+            self.prompt.show()
         self.btn_mic.setText("🎙")
         self.btn_mic.setToolTip("Grabar consulta de voz")
 
