@@ -184,6 +184,32 @@ class ConBaseDeDatos(unittest.TestCase):
             f = conn.execute("SELECT creado_en < actualizado_en AS cambia FROM aplicacion.valoracion").fetchone()
         self.assertTrue(f["cambia"])
 
+    def test_el_voto_negativo_guarda_el_motivo_y_una_copia_de_la_respuesta(self):
+        h = self.login()
+        trace = self.preguntar(h)
+        r = self.client.post("/valoracion", headers=h,
+                             json={"trace_id": trace, "util": False, "motivo": "  Falta el par de apriete.  "})
+        self.assertEqual((r.status_code, r.json()), (200, {"trace_id": trace, "util": False}), r.text)
+        with connect() as conn:
+            fila = conn.execute("SELECT motivo, respuesta FROM aplicacion.valoracion").fetchone()
+            texto = conn.execute("SELECT contenido FROM aplicacion.mensaje WHERE role='assistant'").fetchone()
+        self.assertEqual((fila["motivo"], fila["respuesta"]), ("Falta el par de apriete.", texto["contenido"]))
+
+    def test_el_voto_positivo_no_guarda_motivo_ni_respuesta(self):
+        h = self.login()
+        trace = self.preguntar(h)
+        self.client.post("/valoracion", headers=h, json={"trace_id": trace, "util": True, "motivo": "bien"})
+        with connect() as conn:
+            fila = conn.execute("SELECT motivo, respuesta FROM aplicacion.valoracion").fetchone()
+        self.assertEqual((fila["motivo"], fila["respuesta"]), ("", ""))
+
+    def test_motivo_demasiado_largo_da_422(self):
+        h = self.login()
+        r = self.client.post("/valoracion", headers=h,
+                             json={"trace_id": self.preguntar(h), "util": False, "motivo": "x" * 1001})
+        self.assertEqual(r.status_code, 422, r.text)
+        self.assertEqual(self.filas(), [])
+
     def test_cada_usuario_tiene_su_valoracion(self):
         h1, h2 = self.login(), self.login("usuario2")
         t1, t2 = self.preguntar(h1), self.preguntar(h2)

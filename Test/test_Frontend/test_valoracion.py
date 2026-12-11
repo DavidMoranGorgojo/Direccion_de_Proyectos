@@ -241,6 +241,30 @@ class TestValorarEnVentana(BaseFrontendTestCase):
         self.assertTrue(self.row.btn_up.isChecked())
         self.assertFalse(self.row.btn_down.isChecked())
 
+    def test_al_votar_negativo_se_pregunta_el_motivo_y_se_envia(self):
+        with patch("services.api.call", return_value=(200, {"trace_id": "t-1", "util": False})) as m, \
+                patch("views.main_window.QInputDialog.getMultiLineText",
+                      return_value=("  Falta el par.  ", True)) as pregunta:
+            self.window._rate(self.row, self.msg, False)
+        pregunta.assert_called_once()
+        m.assert_called_once_with("POST", api.VALORACION_PATH,
+                                  {"trace_id": "t-1", "util": False, "motivo": "Falta el par."})
+        self.assertIs(self.msg.rating, False)
+
+    def test_si_no_se_escribe_motivo_el_voto_cuenta_igual(self):
+        for texto, aceptado in (("", True), ("a medias", False)):
+            self.msg.rating = None
+            with patch("services.api.call", return_value=(200, {"trace_id": "t-1", "util": False})) as m, \
+                    patch("views.main_window.QInputDialog.getMultiLineText", return_value=(texto, aceptado)):
+                self.window._rate(self.row, self.msg, False)
+            m.assert_called_once_with("POST", api.VALORACION_PATH, {"trace_id": "t-1", "util": False})
+
+    def test_al_votar_positivo_no_se_pregunta(self):
+        with patch("services.api.call", return_value=(200, {"trace_id": "t-1", "util": True})), \
+                patch("views.main_window.QInputDialog.getMultiLineText") as pregunta:
+            self.window._rate(self.row, self.msg, True)
+        pregunta.assert_not_called()
+
     def test_repetir_el_mismo_valor_no_envia_nada(self):
         self.msg.rating = True
         with patch("services.api.call") as m:

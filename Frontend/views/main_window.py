@@ -367,14 +367,22 @@ class MainWindow(QMainWindow):
             row.set_rating(msg.rating)            # el botón es marcable: se deja como estaba
             return
         previous = msg.rating
+        motivo = "" if util else self._ask_reason()
         row.clear_rating_error()
         row.set_rating(util)
         row.set_rating_enabled(False)
-        worker = api.RatingWorker(msg.trace_id, util)
+        worker = api.RatingWorker(msg.trace_id, util, motivo)
         worker.done.connect(lambda res, r=row, m=msg, p=previous, w=worker:
                             self._on_rating(r, m, p, w, res))
         self._rating_workers.append(worker)
         worker.start()
+
+    def _ask_reason(self) -> str:
+        """Motivo opcional de un 👎. El voto cuenta aunque se cierre el cuadro sin escribir nada."""
+        texto, aceptado = QInputDialog.getMultiLineText(
+            self, "Valoración", "¿Qué ha fallado en la respuesta? (opcional)\n"
+                                "Tu valoración se envía aunque no escribas nada.")
+        return texto.strip()[:1000] if aceptado else ""
 
     def _on_rating(self, row: ChatMessage, msg: Message, previous: bool | None,
                    worker: api.RatingWorker, res: api.RatingResult) -> None:

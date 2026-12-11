@@ -20,6 +20,7 @@ ESTADOS = ("respuesta", "sin_evidencia", "aclaracion", "fuera_de_ambito", "error
 SIN_RESPUESTA = ["sin_evidencia", "fuera_de_ambito", "error"]  # una aclaración es un paso del diálogo
 MAX_DOCUMENTOS = 10
 MAX_SIN_RESPUESTA = 20
+MAX_NEGATIVAS = 50
 RANGO_INVALIDO = {"codigo_error": "entrada_invalida",
                   "mensaje": "La fecha inicial no puede ser posterior a la final."}
 
@@ -34,9 +35,14 @@ WITH consultas AS (
 """
 
 
+def _iso(fecha) -> str:
+    return fecha.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
 def agregar(conn, desde: date | None, hasta: date | None, zona: str) -> dict:
     args = {"desde": desde, "hasta": hasta, "zona": zona, "sin": SIN_RESPUESTA,
-            "max_doc": MAX_DOCUMENTOS, "max_sin": MAX_SIN_RESPUESTA}
+            "max_doc": MAX_DOCUMENTOS, "max_sin": MAX_SIN_RESPUESTA,
+            "max_neg": MAX_NEGATIVAS}
 
     def filas(sql: str) -> list[dict]:
         return conn.execute(RANGO + sql, args).fetchall()
@@ -78,6 +84,15 @@ def agregar(conn, desde: date | None, hasta: date | None, zona: str) -> dict:
         SELECT creado_en, pregunta, estado, codigo_error FROM consultas
         WHERE estado = ANY(%(sin)s) ORDER BY creado_en DESC, id DESC LIMIT %(max_sin)s""")
 
+    # Sin el usuario: el administrador ve qué falló, no quién votó.
+    negativas = filas("""
+        SELECT v.creado_en, c.pregunta, v.respuesta, v.motivo
+        FROM aplicacion.valoracion v
+        JOIN LATERAL (SELECT pregunta FROM consultas c
+                      WHERE c.usuario_id = v.usuario_id AND c.trace_id = v.trace_id
+                      ORDER BY c.id LIMIT 1) c ON true
+        WHERE NOT v.util ORDER BY v.creado_en DESC, v.id DESC LIMIT %(max_neg)s""")
+
     return {
         "desde": desde.isoformat() if desde else None,
         "hasta": hasta.isoformat() if hasta else None,
@@ -89,8 +104,8 @@ def agregar(conn, desde: date | None, hasta: date | None, zona: str) -> dict:
                          round(100 * votos["utiles"] / votos["total"], 1) if votos["total"] else None},
         "por_dia": [{**f, "fecha": f["fecha"].isoformat()} for f in por_dia],
         "documentos": documentos,
-        "sin_respuesta": [{**f, "creado_en": f["creado_en"].astimezone(timezone.utc).isoformat()
-                          .replace("+00:00", "Z")} for f in sin_respuesta],
+        "sin_respuesta": [{**f, "creado_en": _iso(f["creado_en"])} for f in sin_respuesta],
+        "negativas": [{**f, "creado_en": _iso(f["creado_en"])} for f in negativas],
     }
 
 

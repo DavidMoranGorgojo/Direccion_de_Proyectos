@@ -37,6 +37,9 @@ DATOS = {
     "documentos": [{"documento": "HTM240-MNT-001", "version": "1.1", "citas": 3}],
     "sin_respuesta": [{"creado_en": "2026-12-01T10:00:00Z", "pregunta": "<b>¿Par de apriete?</b>",
                        "estado": "sin_evidencia", "codigo_error": ""}],
+    "negativas": [{"creado_en": "2026-12-01T11:00:00Z", "pregunta": "¿Par?", "motivo": "incompleta",
+                   "respuesta": "Aprieta [HTM240-PRC-001@1.0_a_01_ab] bien."},
+                  {"creado_en": "2026-12-02T11:00:00Z", "pregunta": "¿Otra?", "motivo": "", "respuesta": "No."}],
 }
 
 
@@ -127,6 +130,16 @@ GUION = textwrap.dedent("""
     assert filas("tablaDocumentos") == [["HTM240-MNT-001", "1.1", "3"]]
     sin = filas("tablaSinRespuesta")
     assert sin[0][1:] == ["Sin evidencia", "<b>¿Par de apriete?</b>"], sin
+
+    from PySide6.QtWidgets import QPlainTextEdit
+    negativas = panel.findChild(QTableWidget, "tablaNegativas")
+    detalle = panel.findChild(QPlainTextEdit, "detalleNegativa")
+    assert [f[1:] for f in filas("tablaNegativas")] == [["¿Otra?", "—"], ["¿Par?", "incompleta"]], filas("tablaNegativas")
+    negativas.selectRow(1)                           # la más antigua: lo más reciente va arriba
+    texto_detalle = detalle.toPlainText()
+    for trozo in ("¿Par?", "incompleta", "Aprieta bien."):
+        assert trozo in texto_detalle, texto_detalle
+    assert "HTM240-PRC-001" not in texto_detalle
 
     boton = panel.findChild(QPushButton, "btnActualizarMetricas")
     desde, hasta = panel.desde, panel.hasta

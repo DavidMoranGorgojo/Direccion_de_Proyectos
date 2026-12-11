@@ -1,12 +1,13 @@
 """Panel de métricas del administrador (GET /metricas), con filtro por rango de fechas."""
 
+import re
 from datetime import datetime
 
 from PySide6.QtCore import QDate, Qt, Signal
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (QAbstractItemView, QDateEdit, QDialog, QFrame, QHBoxLayout, QHeaderView,
-                               QLabel, QPushButton, QSizePolicy, QTableWidget, QTableWidgetItem, QTabWidget,
-                               QVBoxLayout)
+                               QLabel, QPlainTextEdit, QPushButton, QSizePolicy, QTableWidget,
+                               QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from models.dates import parse
 from services import metricas
@@ -43,6 +44,16 @@ class _CeldaFecha(QTableWidgetItem):
 
     def __lt__(self, otra):
         return str(self.data(Qt.UserRole)) < str(otra.data(Qt.UserRole))
+
+
+_CITA = re.compile(r"\s*\[HTM240-[^\]]*\]")        # [chunk_id…]: no dicen nada a quien lee el panel
+DETALLE = Qt.UserRole + 1
+
+
+def detalle_negativa(x: dict) -> str:
+    """Pregunta, respuesta y motivo de una valoración negativa, como texto plano."""
+    return (f"Pregunta:\n{x.get('pregunta', '')}\n\nRespuesta:\n{_CITA.sub('', x.get('respuesta', ''))}\n\n"
+            f"Motivo:\n{x.get('motivo') or '(sin motivo)'}")
 
 
 def _numero(valor: float | None, unidad: str, divisor: int = 1) -> str:
@@ -100,8 +111,10 @@ class PanelMetricas(QDialog):
                                         ["Documento", "Versión", "Consultas que lo citan"], 0)
         self.t_sin = self._tabla(pestanas, "Sin respuesta", "tablaSinRespuesta",
                                  ["Fecha", "Estado", "Pregunta"], 2)
+        self._negativas(pestanas)
         self._ordenable(self.t_dias, Qt.AscendingOrder)
         self._ordenable(self.t_sin, Qt.DescendingOrder)
+        self._ordenable(self.t_neg, Qt.DescendingOrder)
         raiz.addWidget(pestanas)
         self.cargar()
 
@@ -167,7 +180,27 @@ class PanelMetricas(QDialog):
         tabla.horizontalHeader().setSortIndicator(0, orden)
         tabla.sortItems(0, orden)
 
-    def _tabla(self, pestanas: QTabWidget, titulo: str, nombre: str, columnas: list[str],
+    def _negativas(self, pestanas: QTabWidget) -> None:
+        """Valoraciones 👎: la lista y, debajo, el texto completo de la que se elija."""
+        pagina = QWidget()
+        lay = QVBoxLayout(pagina)
+        self.t_neg = self._tabla(None, "", "tablaNegativas", ["Fecha", "Pregunta", "Motivo"], 1)
+        self.detalle_neg = QPlainTextEdit()
+        self.detalle_neg.setObjectName("detalleNegativa")
+        self.detalle_neg.setReadOnly(True)
+        self.detalle_neg.setPlaceholderText("Elige una valoración para ver la respuesta completa.")
+        self.t_neg.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.t_neg.itemSelectionChanged.connect(self._ver_negativa)
+        lay.addWidget(self.t_neg, 2)
+        lay.addWidget(self.detalle_neg, 3)
+        pestanas.addTab(pagina, "Valoraciones negativas")
+
+    def _ver_negativa(self) -> None:
+        fila = self.t_neg.currentRow()
+        celda = self.t_neg.item(fila, 0) if self.t_neg.selectionModel().hasSelection() else None
+        self.detalle_neg.setPlainText(detalle_negativa(celda.data(DETALLE)) if celda else "")
+
+    def _tabla(self, pestanas: QTabWidget | None, titulo: str, nombre: str, columnas: list[str],
                ancha: int) -> QTableWidget:
         tabla = QTableWidget(0, len(columnas))
         tabla.setObjectName(nombre)
@@ -177,7 +210,8 @@ class PanelMetricas(QDialog):
         tabla.horizontalHeader().setMinimumSectionSize(90)                # «100,0 %» sin recortar
         tabla.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         tabla.horizontalHeader().setSectionResizeMode(ancha, QHeaderView.Stretch)
-        pestanas.addTab(tabla, titulo)
+        if pestanas is not None:
+            pestanas.addTab(tabla, titulo)
         return tabla
 
     @staticmethod
@@ -252,11 +286,20 @@ class PanelMetricas(QDialog):
             (_fecha(x["creado_en"], "%d/%m/%Y %H:%M"), ESTADOS.get(x["estado"], x["estado"]), x["pregunta"])
             for x in d["sin_respuesta"]], [x["creado_en"] for x in d["sin_respuesta"]])
         self._ordenar(self.t_sin)
+        negativas = d.get("negativas", [])
+        self.t_neg.clearSelection()
+        self._rellenar(self.t_neg, [(_fecha(x["creado_en"], "%d/%m/%Y %H:%M"), x["pregunta"], x["motivo"] or "—")
+                                    for x in negativas], [x["creado_en"] for x in negativas])
+        for fila, x in enumerate(negativas):
+            self.t_neg.item(fila, 0).setData(DETALLE, x)
+        self._ordenar(self.t_neg)
+        self.detalle_neg.clear()
 
     def _vaciar(self) -> None:
         for valor, detalle in (self.total, self.mediana, self.p95, self.utiles):
             valor.setText("—")
             detalle.setText("")
         self._pintar_cifras()
-        for tabla in (self.t_estados, self.t_dias, self.t_documentos, self.t_sin):
+        for tabla in (self.t_estados, self.t_dias, self.t_documentos, self.t_sin, self.t_neg):
             tabla.setRowCount(0)
+        self.detalle_neg.clear()

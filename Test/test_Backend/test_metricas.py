@@ -131,6 +131,20 @@ class ConBaseDeDatos(unittest.TestCase):
         self.consulta("sin-latencia", latencia=None)
         self.assertEqual(self.metricas()["latencia_ms"], {"mediana": 1050.0, "p95": 1905.0})
 
+    def test_las_valoraciones_negativas_traen_pregunta_respuesta_y_motivo_sin_el_usuario(self):
+        self.consulta("t0", pregunta="¿Par de apriete?")
+        self.consulta("t1", pregunta="otra")
+        self.valoracion("t1", True)
+        with connect() as conn:
+            conn.execute("""
+                INSERT INTO aplicacion.valoracion (trace_id, usuario_id, util, motivo, respuesta, creado_en)
+                SELECT 't0', id, false, 'incompleta', 'Aprieta.', '2026-12-01T11:00:00Z'
+                FROM aplicacion.usuario WHERE nombre_usuario='usuario1'""")
+        self.assertEqual(self.metricas()["negativas"], [
+            {"creado_en": "2026-12-01T11:00:00Z", "pregunta": "¿Par de apriete?",
+             "respuesta": "Aprieta.", "motivo": "incompleta"}])
+        self.assertEqual(self.metricas("?desde=2026-12-02")["negativas"], [])
+
     def test_porcentaje_de_valoraciones_utiles(self):
         for i, util in enumerate((True, True, False)):
             self.consulta(f"t{i}")

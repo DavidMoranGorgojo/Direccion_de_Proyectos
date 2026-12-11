@@ -145,6 +145,11 @@ CREATE TABLE IF NOT EXISTS aplicacion.valoracion (
     actualizado_en  TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (usuario_id, trace_id)
 );
+-- Solo en los votos negativos: el motivo que escribe el técnico y una copia de la respuesta, para que el
+-- administrador la siga viendo aunque se borre el chat.
+ALTER TABLE aplicacion.valoracion
+    ADD COLUMN IF NOT EXISTS motivo    TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS respuesta TEXT NOT NULL DEFAULT '';
 
 -- Incidencias: conversaciones escaladas a un especialista (docs/INCIDENCIAS.md). La conversación se copia
 -- al escalar y no hay clave foránea al chat: borrar el chat o el usuario no borra el histórico.

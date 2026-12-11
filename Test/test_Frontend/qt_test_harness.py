@@ -680,6 +680,10 @@ def setup_qt_harness() -> None:
         def getText(cls, parent, title, label, *args):
             return "", False
 
+        @classmethod
+        def getMultiLineText(cls, parent, title, label, *args):
+            return "", False
+
     class QApplication:
         def __init__(self, argv=None):
             pass

@@ -102,6 +102,7 @@ QMessageBox QPushButton, QInputDialog QPushButton {
     border-radius: 6px; padding: 6px 12px;
 }
 QMessageBox QPushButton:hover, QInputDialog QPushButton:hover { background: #3a4250; }
+QInputDialog QPlainTextEdit, QInputDialog QLineEdit { background: #12151d; color: #e6e8ec; border: 1px solid #2f3647; border-radius: 6px; padding: 6px; selection-background-color: #0893fa; }
 
 
 /* ---------- Usuario en la barra lateral ---------- */
@@ -185,7 +186,8 @@ QFrame[rol="cifra"][nivel="mal"] QFrame[rol="valor"] { background: #6e2b33; bord
 QFrame[rol="cifra"][nivel="neutro"] { background: #1e2330; border: 1px solid #e6e8ec; }
 QFrame[rol="cifra"][nivel="neutro"] QFrame[rol="valor"] { background: #2b313c; border: none; }
 QLabel#valorTotal, QLabel#valorMediana, QLabel#valorP95, QLabel#valorUtiles { font-size: 24px; font-weight: 700; }
-QDialog#panelMetricas QDateEdit, QDialog#panelMetricas QTableWidget, QDialog#panelMetricas QTabWidget::pane {
+QDialog#panelMetricas QDateEdit, QDialog#panelMetricas QTableWidget, QDialog#panelMetricas QTabWidget::pane,
+QDialog#panelMetricas QPlainTextEdit {
     background: #151a21; border: 1px solid #2a303b;
 }
 QDialog#panelMetricas QDateEdit { padding: 4px 8px; }
