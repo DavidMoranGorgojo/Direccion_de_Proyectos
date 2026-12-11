@@ -19,7 +19,9 @@ import time
 import uuid
 import logging
 import math
+import threading
 import unicodedata
+from collections import OrderedDict
 from contextlib import contextmanager
 import urllib.request
 import urllib.error
@@ -37,6 +39,8 @@ logger = logging.getLogger("Agente1")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434/v1")
 MODELO_LLM = os.environ.get("OLLAMA_MODEL", "qwen2.5:14b")
 OLLAMA_REASONING_EFFORT = os.environ.get("OLLAMA_REASONING_EFFORT", "none").strip()
+# Un reintento del LLM solo tiene sentido si queda al menos este margen del presupuesto.
+MIN_SEGUNDOS_REINTENTO_LLM = 3.0
 
 try:
     from openai import OpenAI
@@ -54,6 +58,7 @@ try:
         TimeoutClusterError,
         ModeloNoValidoError,
         resolver_api_key,
+        cluster_solicitado,
     )
 except ImportError:
     try:
@@ -67,9 +72,11 @@ except ImportError:
             TimeoutClusterError,
             ModeloNoValidoError,
             resolver_api_key,
+            cluster_solicitado,
         )
     except ImportError:
         ClienteClusterLegio = None
+        cluster_solicitado = None
 
 # ============================================================================
 # 1. ESQUEMA FORMAL DEL QUERY JSON (CTR-004)
@@ -356,88 +363,200 @@ class PreprocesadorAutomocion:
 # ============================================================================
 # 3. PROMPT DEL SISTEMA CON FEW-SHOTS (CTR-004)
 # ============================================================================
+# Medido con las 40 preguntas de CJ-02 (10-12-2026): el documento esperado llegaba al redactor
+# en 18 de 36 con 3 fragmentos y umbral 0,45; en 24 con 8 sin umbral; en 31 con 12 y sin
+# inferir filtros de código ni componente.
+FRAGMENTOS_POR_CONSULTA = 12
+
 SYSTEM_PROMPT_AGENTE1 = """
-Eres el Agente 1 (Orquestador) de un sistema RAG de automoción.
-Tu objetivo es analizar la consulta del usuario y clasificarla.
-Los mensajes anteriores de la conversación son contexto: úsalos solo si la consulta actual depende de ellos
-(«¿y en qué circuito está?», «es la V1.1»); si la consulta es independiente, ignóralos.
+Eres el Agente 1 de un asistente de taller que solo trata UN sistema: la gestión térmica
+ThermoDrive HTM-240 de un vehículo híbrido (circuitos de motor CIR-01, batería CIR-02 y
+electrónica de potencia CIR-03; componentes CMP-xx; códigos HTM-xxxx; procedimientos PRC,
+boletines BOL y manuales). La documentación cubre todo lo que rodea a ese sistema: la unidad de
+control TCU y su red CAN, sensores, actuadores y conectores, testigos y mensajes del cuadro, modos
+de funcionamiento, herramientas, alta tensión y seguridad, mantenimiento y casos anteriores.
+Tu trabajo es preparar la búsqueda en la documentación.
+Los mensajes anteriores de la conversación son contexto: úsalos solo si la consulta actual depende
+de ellos («¿y en qué circuito está?», «es la V1.1»).
 
-1. INVÁLIDA: Si la consulta no es de automoción (temas generales, saludos vacíos, finanzas).
+El vehículo es siempre el mismo: NUNCA preguntes por vehículo, marca, modelo ni motor.
+Las versiones del sistema son V1.0, V1.1 y V2.0. No hace falta que el técnico diga la versión:
+si no la dice, usa "version": null y la búsqueda comprobará si el dato cambia entre versiones.
+
+Elige UNA de estas tres salidas:
+
+1. VÁLIDA (lo normal): cualquier pregunta sobre el sistema térmico: componentes, códigos,
+   síntomas, valores, intervalos, kilometrajes, referencias, seguridad, testigos, procedimientos,
+   boletines o documentos (también los sustituidos). Ante la duda, es VÁLIDA.
+   -> Responde ÚNICAMENTE con el JSON, sin texto antes ni después.
+
+Es VÁLIDA aunque falten detalles si la documentación puede dar una regla o un procedimiento general
+(varios testigos encendidos, un testigo que no sabe nombrar), aunque pida un dato que quizá no
+esté (un precio, un par de apriete) y cuando el técnico contesta con un dato, una medida o una
+observación a lo que se venía hablando.
+
+2. INCOMPLETA: solo si no hay nada concreto que buscar («el coche pita raro», «no va bien») o
+   si hay varias piezas posibles y no se sabe cuál («se ha roto el sensor de temperatura»: hay
+   de motor, batería, inversor y ambiente).
+   -> Responde con una sola pregunta breve en texto plano sobre el dato que falta
+      (versión, componente, código o síntoma).
+
+Si ya preguntaste y el técnico responde con una pieza, un circuito o un síntoma («el motor»,
+«la batería»), únelo a lo que dijo antes y es VÁLIDA: no vuelvas a preguntar. Nunca contestes
+repitiendo la pregunta del técnico.
+
+3. INVÁLIDA: claramente ajena al sistema (aire acondicionado de cabina, aceite del motor,
+   ruedas, neumáticos, temas generales). Un seguimiento de la conversación nunca lo es.
    -> Responde exactamente la palabra: INVALIDA
-2. INCOMPLETA: Si faltan datos clave (pregunta por un par de apriete, presión o avería sin especificar vehículo o pieza).
-   -> Responde con una pregunta breve de aclaración técnica en texto plano.
-3. VÁLIDA: Si contiene vehículo/componente y el detalle técnico buscado.
-   -> Responde ÚNICAMENTE con un JSON conforme al contrato CTR-004.
-   IMPORTANTE: El campo "intencion" DEBE ser una de estas palabras exactas:
-     - "procedimiento" (para montaje, desmontaje, cambio, reparación o pasos técnicos)
-     - "especificacion" (para pares de apriete, tolerancias, presiones, capacidades)
-     - "diagnostico" (para averías, síntomas de fallo o códigos DTC/HTM)
-     - "mantenimiento" (para intervalos de servicio, revisiones, aceite)
-     - "normativa" (para normativas o directivas técnicas)
-     - "otro" (cualquier otro aspecto)
 
-EJEMPLO 1 (Especificación / Par de apriete):
-Usuario: "Par de apriete de los tornillos de culata del Golf 7 1.6 TDI V1.1"
+Campos del JSON:
+- "texto_busqueda": los términos técnicos de la pregunta, conservando códigos, cifras y unidades.
+- "intencion": "procedimiento", "especificacion", "diagnostico", "mantenimiento", "normativa" u "otro".
+- "filtros": "version" solo si el técnico dice una; "componente" y "tipo_documento" siempre null;
+  "codigos" con los códigos que aparezcan (HTM-xxxx, CMP-xx, PRC-xxx, BOL-xxx).
+
+EJEMPLO 1
+Usuario: "¿Qué potencia tiene el calentador CMP-12 en una V2.0?"
 Respuesta:
 {
-  "texto_busqueda": "par apriete tornillos culata Golf 7 1.6 TDI",
+  "texto_busqueda": "potencia calentador eléctrico PTC CMP-12",
   "intencion": "especificacion",
-  "filtros": {
-    "version": "V1.1",
-    "componente": "culata",
-    "tipo_documento": "ficha_tecnica",
-    "codigos": []
-  }
+  "filtros": {"version": "V2.0", "componente": null, "tipo_documento": null, "codigos": ["CMP-12"]}
 }
 
-EJEMPLO 2 (Diagnóstico / Avería / Códigos de error):
-Usuario: "Tengo un Golf 7 con motor 1.6 TDI, da tirones y marca el fallo P0301 con HTM-0142"
+EJEMPLO 2
+Usuario: "Me marca HTM-0201 y va lento al cargar rápido"
 Respuesta:
 {
-  "texto_busqueda": "Golf 7 1.6 TDI tirones fallo encendido P0301 HTM-0142",
+  "texto_busqueda": "HTM-0201 reducir velocidad en carga rápida causas",
   "intencion": "diagnostico",
-  "filtros": {
-    "version": null,
-    "componente": "encendido / inyección",
-    "tipo_documento": "manual",
-    "codigos": ["P0301", "HTM-0142"]
-  }
+  "filtros": {"version": null, "componente": null, "tipo_documento": null, "codigos": ["HTM-0201"]}
 }
 
-EJEMPLO 3 (Consulta incompleta):
-Usuario: "Cuál es el par de apriete de la culata?"
+EJEMPLO 3
+Usuario: "Hace un ruido raro"
 Respuesta:
-¿De qué vehículo y motorización necesitas el par de apriete de la culata?
+¿De qué zona o componente viene el ruido, o hay algún testigo encendido?
 """
+
+
+INSTRUCCION_SEGUIMIENTO = """
+CONVERSACIÓN PREVIA: los mensajes anteriores son la conversación con el técnico.
+- Si la consulta actual es un seguimiento («¿Y su tolerancia?», «¿y en la V1.1?»), complétala con
+  el componente, códigos y versión ya mencionados y genera el JSON VÁLIDO; no repreguntes datos que
+  ya constan en la conversación.
+- «¿Y eso cómo se arregla?», «¿dónde está ese componente?» o «¿qué compruebo primero?» son
+  seguimientos VÁLIDOS: escribe en texto_busqueda el componente o código del que se hablaba.
+- Si la consulta es independiente, ignora la conversación previa y no arrastres sus filtros.
+"""
+
+# Mensajes que no son consultas técnicas: se responden sin LLM ni búsqueda documental.
+_SOCIAL_SALUDO = r"(?:hola|buenos dias|buenas tardes|buenas noches|buenas|saludos|hey)"
+_SOCIAL_GRACIAS = r"(?:(?:muchas |mil )?gracias(?: por (?:todo|la ayuda|tu ayuda))?|(?:perfecto|vale|ok|genial) gracias)"
+_SOCIAL_DESPEDIDA = r"(?:adios|hasta luego|hasta pronto|hasta manana|nos vemos|chao|chau)"
+_SOCIAL_CAPACIDADES = (r"(?:(?:y )?(?:que|en que) (?:puedes|sabes) hacer|que haces|quien eres|que eres|"
+                       r"para que sirves|(?:en que|como) (?:me )?puedes ayudar(?:me)?|ayuda|"
+                       r"que (?:puedes|sabes) responder|que preguntas puedo hacer(?:te)?)")
+_RE_SOCIAL = re.compile(
+    rf"^(?P<saludo>(?:{_SOCIAL_SALUDO} ?)+)?(?:(?P<capacidades>{_SOCIAL_CAPACIDADES})|"
+    rf"(?P<gracias>{_SOCIAL_GRACIAS})|(?P<despedida>{_SOCIAL_DESPEDIDA}))?$")
+RESPUESTAS_SOCIALES = {
+    "saludo": ("¡Hola! Soy el asistente técnico de taller del sistema ThermoDrive HTM-240. "
+               "Puedo ayudarte con especificaciones, procedimientos, mantenimiento, diagnóstico y "
+               "códigos de avería a partir de la documentación técnica. ¿Qué necesitas consultar?"),
+    "capacidades": ("Respondo dudas técnicas del sistema ThermoDrive HTM-240 a partir de su documentación: "
+                    "especificaciones de componentes, procedimientos de taller, mantenimiento, diagnóstico "
+                    "de códigos de avería y advertencias de seguridad. Indico siempre el documento, la "
+                    "sección y la página de donde sale cada dato. No respondo temas ajenos a la "
+                    "documentación técnica. ¿Qué necesitas consultar?"),
+    "gracias": "De nada. Si tienes otra duda técnica sobre el ThermoDrive HTM-240, pregúntame.",
+    "despedida": "Hasta luego. Si necesitas algo más de la documentación técnica, aquí estaré.",
+}
+
+# Ventana de contexto del chat: la ven el clasificador, el redactor y el verificador.
+MAX_TURNOS_MEMORIA = 10
+MAX_CARACTERES_MEMORIA = 1500
+SIN_RESPUESTA_VERIFICADA = "No pude dar una respuesta verificada a esa consulta."
+_RE_CODIGO_CMP = re.compile(r"\bCMP[-\s]?(\d{1,4})\b", re.IGNORECASE)
+
+
+def detectar_conversacional(texto: Any) -> Optional[str]:
+    """Clase de un mensaje puramente social (saludo, capacidades, gracias, despedida) o None.
+
+    Solo se reconoce si el mensaje entero es social: «Hola, ¿a qué temperatura abre el
+    termostato?» sigue siendo una consulta técnica.
+    """
+    if not isinstance(texto, str):
+        return None
+    limpio = _sin_tildes_simple(texto)
+    limpio = re.sub(r"[¿?¡!.,;:()\"']+", " ", limpio)
+    limpio = re.sub(r"\s+", " ", limpio).strip()
+    if not limpio or len(limpio) > 80:
+        return None
+    m = _RE_SOCIAL.match(limpio)
+    if not m:
+        return None
+    for clase in ("capacidades", "gracias", "despedida", "saludo"):
+        if m.group(clase):
+            return clase
+    return None
+
+
+def _sin_tildes_simple(texto: str) -> str:
+    texto = unicodedata.normalize("NFKD", texto.casefold())
+    return "".join(c for c in texto if not unicodedata.combining(c))
+
+
+def _recortar_memoria(texto: str) -> str:
+    """Las respuestas muy largas se recortan en la memoria para no inflar los prompts."""
+    texto = texto.strip()
+    return texto if len(texto) <= MAX_CARACTERES_MEMORIA else texto[:MAX_CARACTERES_MEMORIA].rstrip() + " […]"
+
+
+def codigos_cmp(texto: str) -> List[str]:
+    """Códigos de componente CMP citados en el texto, normalizados a CMP-NN."""
+    if not isinstance(texto, str):
+        return []
+    return list(dict.fromkeys(f"CMP-{int(n):02d}" for n in _RE_CODIGO_CMP.findall(texto)))
 
 
 # ============================================================================
 # 4. AGENTE 1: CLIENTE LLM Y ORQUESTACIÓN (A1-02, A1-03, A1-04)
 # ============================================================================
+_RE_RUIDO = re.compile(r"\b(?:ruid|suen|soni|silb|golpe|zumb|chirr|pita|vibra)")
+
+
 class Agente1:
-    def __init__(self, base_url: str = OLLAMA_URL, modelo: str = MODELO_LLM, max_turnos: int = 6, conversacion_id: str = "c-0001", timeout_s: Optional[float] = None, cliente_backend: Optional[Any] = None, modelo_redactor: Optional[str] = None, fallback_extractivo: bool = False, cliente_cluster: Optional[Any] = None):
+    def __init__(self, base_url: str = OLLAMA_URL, modelo: str = MODELO_LLM, max_turnos: int = MAX_TURNOS_MEMORIA, conversacion_id: str = "c-0001", timeout_s: Optional[float] = None, cliente_backend: Optional[Any] = None, modelo_redactor: Optional[str] = None, fallback_extractivo: bool = False, cliente_cluster: Optional[Any] = None):
         self.modelo = modelo
         self.modelo_redactor = modelo_redactor or os.environ.get("OLLAMA_MODEL_REDACTOR") or self.modelo
+        self.juez = False
         self.fallback_extractivo = bool(fallback_extractivo or os.environ.get("AGENTE1_FALLBACK_EXTRACTIVO", "0").lower() in ("1", "true", "yes"))
         self.base_url = base_url
         self.max_turnos = max_turnos
         self.conversacion_id = conversacion_id
-        self.timeout_s = float(timeout_s if timeout_s is not None else os.environ.get("OLLAMA_TIMEOUT_S", "10"))
+        # Presupuesto LLM del turno: con Legio manda LLM_TIMEOUT_S; si no, OLLAMA_TIMEOUT_S.
+        timeout_env = os.environ.get("OLLAMA_TIMEOUT_S", "10")
+        if cluster_solicitado is not None and cluster_solicitado(base_url) and os.environ.get("LLM_TIMEOUT_S"):
+            timeout_env = os.environ["LLM_TIMEOUT_S"]
+        self.timeout_s = float(timeout_s if timeout_s is not None else timeout_env)
         if not math.isfinite(self.timeout_s) or self.timeout_s <= 0:
-            raise ValueError("OLLAMA_TIMEOUT_S debe ser un número positivo y finito")
+            raise ValueError("LLM_TIMEOUT_S / OLLAMA_TIMEOUT_S debe ser un número positivo y finito")
         self.cliente = OpenAI(base_url=base_url, api_key="ollama", timeout=self.timeout_s,
                               max_retries=0) if OpenAI else None
         self.historial: List[Dict[str, str]] = []
-        # Conversación completa (ventana de max_turnos): llega siempre al modelo. A diferencia de
-        # `historial`, no se borra al terminar un turno, solo al olvidar la conversación.
-        self.memoria: List[Dict[str, str]] = []
         self._ultima_query: Optional[Dict[str, Any]] = None
         self.aclaraciones_consecutivas = 0
         self.consulta_pendiente = False
         self._query_pendiente = None
         self._deadline_llm = None
+        self._campo_pendiente = None
+        self._inicio_pendiente = None
+        self.ultimo_error_llm: Optional[Dict[str, Any]] = None
+        self.reintentos_llm = 0
+        self.proveedor_catalogo_componentes = None
         self.cliente_backend = cliente_backend
-        if self.cliente_backend is None and (os.environ.get("ARSOFT_BACKEND_URL") or os.environ.get("ARSOFT_SERVICE_TOKEN")):
+        if self.cliente_backend is None and (os.environ.get("BACKEND_URL") or os.environ.get("ARSOFT_SERVICE_TOKEN")):
             try:
                 from .cliente_backend import ClienteBackendAgentes
                 self.cliente_backend = ClienteBackendAgentes()
@@ -451,12 +570,7 @@ class Agente1:
             self.modelo_redactor = getattr(self.cliente_cluster, "modelo_potente", "potente")
             self.base_url = getattr(self.cliente_cluster, "base_url", "http://localhost:4000/v1")
         elif ClienteClusterLegio is not None:
-            activar_cluster = (
-                os.environ.get("LLM_PROVIDER", "").lower() in ("cluster", "legio")
-                or "4000" in str(base_url)
-                or os.environ.get("LLM_BASE_URL", "").startswith("http://localhost:4000")
-            )
-            if activar_cluster:
+            if cluster_solicitado(base_url):
                 try:
                     c_url = base_url if "4000" in str(base_url) else None
                     self.cliente_cluster = ClienteClusterLegio(
@@ -473,25 +587,46 @@ class Agente1:
                     logger.warning("No se pudo inicializar ClienteClusterLegio: %s", exc)
                     self.cliente_cluster = None
 
+    # --- Memoria de conversación frente a estado de la consulta pendiente ----------------
+    # ``historial`` es la memoria de la conversación (una instancia por conversacion_id):
+    # guarda los intercambios completados, en una ventana de ``max_turnos``, para que una
+    # pregunta de seguimiento («¿Y cuál es su tolerancia?») conserve el contexto.
+    # ``consulta_pendiente``, ``_query_pendiente``, ``_campo_pendiente`` y
+    # ``aclaraciones_consecutivas`` son el estado temporal de una consulta que espera
+    # aclaración. Antes, ``finalizar_consulta`` vaciaba también el historial al empezar cada
+    # pregunta, incluida la memoria recién restaurada desde Backend (CTR-007).
+
     def reset(self):
-        """Limpia el historial de la conversación para evitar mezclar sesiones."""
+        """Olvida la conversación completa (memoria y consulta pendiente)."""
         self.olvidar_conversacion()
         logger.info("Historial de conversación reiniciado.")
 
     def olvidar_conversacion(self):
         """Empieza de cero: borra también la memoria de la conversación."""
-        self.finalizar_consulta()
-        self.memoria.clear()
+        self.historial.clear()
         self._ultima_query = None
+        self.finalizar_consulta()
 
     def finalizar_consulta(self):
-        """Cierra el turno; conserva `memoria` y `_ultima_query` (contexto de la conversación)."""
-        self.historial.clear()
+        """Cierra la consulta en curso: borra solo el estado temporal, no la memoria."""
         self.aclaraciones_consecutivas = 0
         self.consulta_pendiente = False
         self._query_pendiente = None
+        self._campo_pendiente = None
+        self._inicio_pendiente = None
 
-    def restaurar_memoria_desde_backend(self, cliente_backend: Optional[Any] = None, limit: int = 6) -> int:
+    def _abandonar_pendiente(self):
+        """Una consulta que termina sin resolverse no deja sus repreguntas en la memoria."""
+        if self._inicio_pendiente is not None:
+            self.historial = self.historial[:self._inicio_pendiente]
+        self.finalizar_consulta()
+
+    def recordar_intercambio(self, pregunta: str, respuesta: str):
+        """Añade a la memoria un intercambio completado (pregunta y texto de la respuesta)."""
+        if isinstance(pregunta, str) and pregunta.strip() and isinstance(respuesta, str) and respuesta.strip():
+            self._guardar_turno(pregunta.strip(), _recortar_memoria(respuesta))
+
+    def restaurar_memoria_desde_backend(self, cliente_backend: Optional[Any] = None, limit: Optional[int] = None) -> int:
         """CTR-007: Carga el historial previo desde el Backend (GET /chats/{cid}) para reconstruir el contexto."""
         if cliente_backend is None:
             try:
@@ -500,45 +635,51 @@ class Agente1:
             except Exception as e:
                 logger.warning(f"No se pudo instanciar ClienteBackendAgentes para CTR-007: {e}")
                 return 0
+        # Una sola lectura por sesión: evita pedir el mismo historial en cada turno.
+        self._memoria_restaurada = True
         try:
-            mensajes = cliente_backend.obtener_historial(self.conversacion_id, limit=limit)
+            mensajes = cliente_backend.obtener_historial(self.conversacion_id, limit=limit or self.max_turnos * 2)
         except Exception as e:
             logger.warning(f"Error al obtener historial CTR-007 desde backend: {e}")
             return 0
         if not mensajes:
             return 0
         self.historial.clear()
-        self.memoria.clear()
+        self.finalizar_consulta()
         cargados = 0
         for m in mensajes:
+            if not isinstance(m, dict):
+                continue
             rol = m.get("role") or m.get("rol")
             contenido = m.get("contenido")
-            if rol in ("user", "assistant", "usuario", "asistente") and contenido:
+            if rol in ("user", "assistant", "usuario", "asistente") and isinstance(contenido, str) and contenido.strip():
                 rol_norm = "user" if rol in ("user", "usuario") else "assistant"
-                self.historial.append({"role": rol_norm, "content": contenido})
-                self.memoria.append({"role": rol_norm, "content": contenido})
+                texto = contenido if rol_norm == "user" else _recortar_memoria(contenido)
+                self.historial.append({"role": rol_norm, "content": texto})
                 cargados += 1
         if len(self.historial) > self.max_turnos * 2:
             self.historial = self.historial[-self.max_turnos * 2:]
-        if len(self.memoria) > self.max_turnos * 2:
-            self.memoria = self.memoria[-self.max_turnos * 2:]
         logger.info(f"CTR-007: Restaurados {cargados} mensajes de historial para conversación {self.conversacion_id}")
         return cargados
 
-    def pedir_aclaracion(self, entrada: str, mensaje: str) -> dict:
-        """Dos repreguntas como máximo; después se abstiene y termina la consulta."""
+    def pedir_aclaracion(self, entrada: str, mensaje: str, campo: Optional[str] = None) -> dict:
+        """Dos repreguntas como máximo; después se abstiene y termina la consulta.
+
+        La pregunta y la repregunta quedan en la memoria, de modo que los datos que el
+        técnico aporte en varios turnos se acumulan. Tras la abstención la consulta pendiente
+        se descarta y el siguiente mensaje empieza una consulta nueva (no queda bloqueado).
+        """
         if self.aclaraciones_consecutivas >= 2:
-            self.olvidar_conversacion()
+            self._abandonar_pendiente()
             return {"estado": "sin_evidencia", "mensaje":
                     "No puedo resolver la consulta tras dos aclaraciones. Inicia una nueva consulta con los datos técnicos necesarios."}
+        if not self.consulta_pendiente:
+            self._inicio_pendiente = len(self.historial)
         self.aclaraciones_consecutivas += 1
         self.consulta_pendiente = True
-        if self.historial and self.historial[-1]["role"] == "assistant":
-            self.historial[-1]["content"] = mensaje
-            if self.memoria and self.memoria[-1]["role"] == "assistant":
-                self.memoria[-1]["content"] = mensaje
-        else:
-            self._guardar_turno(entrada, mensaje)
+        if campo is not None:
+            self._campo_pendiente = campo
+        self._guardar_turno(entrada, mensaje)
         return {"estado": "aclaracion", "mensaje": mensaje}
 
     @contextmanager
@@ -557,6 +698,65 @@ class Agente1:
             if propio:
                 self._deadline_llm = None
 
+    @contextmanager
+    def pausa_presupuesto_llm(self):
+        """Excluye del presupuesto del LLM el tiempo de otra etapa (la recuperación del Agente 2).
+
+        Sin esto, una recuperación de 13-37 s consumía el presupuesto compartido y el
+        redactor recibía un tiempo restante nulo o casi nulo.
+        """
+        if self._deadline_llm is None:
+            yield
+            return
+        inicio = time.monotonic()
+        try:
+            yield
+        finally:
+            if self._deadline_llm is not None:
+                self._deadline_llm += time.monotonic() - inicio
+
+    def _consultar_cluster(self, mensajes: List[Dict[str, str]], rol: str, deadline: float) -> Optional[str]:
+        """Llamada al clúster con diagnóstico tipado y, como mucho, un reintento.
+
+        Solo se reintenta un fallo transitorio (respuesta vacía, truncada o HTTP 429/5xx)
+        y solo si queda presupuesto suficiente. Si el modelo potente devuelve una respuesta
+        vacía o truncada, el reintento usa el rol rápido, que no agota el límite de tokens
+        razonando. Nunca se reintentan credenciales, rutas, túnel, formato ni timeouts.
+        El último fallo queda en ``ultimo_error_llm`` para el diagnóstico interno.
+        """
+        self.ultimo_error_llm = None
+        self.reintentos_llm = 0
+        roles = [rol]
+        while True:
+            restante = deadline - time.monotonic()
+            if restante <= 0:
+                self.ultimo_error_llm = self.ultimo_error_llm or {
+                    "tipo": "timeout", "detalle": "Presupuesto del modelo agotado.", "rol": roles[-1]}
+                return None
+            try:
+                return self.cliente_cluster.consultar(mensajes=mensajes, rol=roles[-1], timeout_s=restante)
+            except Exception as exc:
+                tipo = getattr(exc, "tipo", "desconocido")
+                transitorio = bool(getattr(exc, "transitorio", False))
+                self.ultimo_error_llm = {"tipo": tipo, "detalle": str(exc).splitlines()[0][:200],
+                                         "rol": roles[-1], "transitorio": transitorio}
+                logger.warning("Fallo del clúster Legio [rol: %s, tipo: %s]: %s",
+                               roles[-1], tipo, self.ultimo_error_llm["detalle"])
+                quedan = deadline - time.monotonic()
+                if not transitorio or self.reintentos_llm >= 1 or quedan < MIN_SEGUNDOS_REINTENTO_LLM:
+                    return None
+                self.reintentos_llm += 1
+                siguiente = "rapido" if (roles[-1] == "potente" and tipo in ("vacia", "truncada", "no_disponible")) else roles[-1]
+                if roles[-1] == "rapido" and tipo == "vacia":
+                    # A veces solo devuelve razonamiento y, a temperatura 0, repetiría lo mismo.
+                    siguiente = "potente"
+                roles.append(siguiente)
+
+    def _codigo_error_llm(self) -> str:
+        """codigo_error de CTR-001 para un fallo del LLM: tiempo_agotado o modelo_no_disponible."""
+        tipo = (getattr(self, "ultimo_error_llm", None) or {}).get("tipo")
+        return "tiempo_agotado" if tipo == "timeout" else "modelo_no_disponible"
+
     def _consultar_llm(self, mensajes: List[Dict[str, str]], *args, **kwargs) -> Optional[str]:
         """
         Realiza la inferencia contra el clúster Legio (si está activo) o contra Ollama en localhost.
@@ -566,6 +766,7 @@ class Agente1:
         # El SDK no hace reintentos internos; todos los intentos comparten presupuesto.
         restante = deadline - time.monotonic()
         if restante <= 0:
+            self.ultimo_error_llm = {"tipo": "timeout", "detalle": "Presupuesto del modelo agotado.", "rol": None}
             return None
 
         modelo = kwargs.get("modelo") or (args[0] if len(args) > 0 else None)
@@ -595,15 +796,7 @@ class Agente1:
                 )
             )
             rol_efectivo = "potente" if es_redaccion else "rapido"
-            try:
-                return self.cliente_cluster.consultar(
-                    mensajes=mensajes,
-                    rol=rol_efectivo,
-                    timeout_s=restante,
-                )
-            except Exception as e:
-                logger.warning("Fallo en inferencia contra clúster Legio (%s): %s", type(e).__name__, e)
-                return None
+            return self._consultar_cluster(mensajes, rol_efectivo, deadline)
 
         # 2. Inferencia estándar Ollama / Local
         modelo_destino = modelo or self.modelo
@@ -683,6 +876,8 @@ class Agente1:
                 continue
 
         logger.error("No se obtuvo respuesta del modelo dentro del presupuesto disponible.")
+        self.ultimo_error_llm = {"tipo": "timeout" if time.monotonic() >= deadline else "no_disponible",
+                                 "detalle": "Sin respuesta utilizable del modelo local.", "rol": None}
         return None
 
     def procesar_consulta(self, entrada_usuario: str, *, nueva_consulta: bool = False) -> Dict[str, Any]:
@@ -696,16 +891,55 @@ class Agente1:
             r"^(?:gracias[,!.]?\s*)?(?:ahora\s+)?(?:otra duda|otra consulta|nueva consulta|cambiando de tema)\b",
             entrada_usuario.strip(), re.IGNORECASE)
         if nueva_consulta or nueva:
-            self.olvidar_conversacion()
+            # Cambio de tema explícito: no se arrastra contexto de la conversación anterior.
+            self.reset()
         elif not self.consulta_pendiente:
+            # Consulta nueva: se cierra el estado temporal, pero se conserva la memoria.
             self.finalizar_consulta()
+
+        # Saludos, agradecimientos, despedidas y capacidades: sin LLM ni búsqueda documental.
+        clase_social = detectar_conversacional(entrada_usuario)
+        if clase_social:
+            return {"estado": "conversacional", "clase": clase_social,
+                    "mensaje": RESPUESTAS_SOCIALES[clase_social]}
+
+        # Componentes inexistentes: se comprueban contra el catálogo antes de repreguntar.
+        desconocidos = self._componentes_desconocidos(entrada_usuario)
+        if desconocidos:
+            self._abandonar_pendiente()
+            lista = ", ".join(desconocidos)
+            return {"estado": "sin_evidencia", "codigos_desconocidos": desconocidos,
+                    "mensaje": (f"{'El componente' if len(desconocidos) == 1 else 'Los componentes'} {lista} "
+                                f"no {'figura' if len(desconocidos) == 1 else 'figuran'} en el catálogo de "
+                                "componentes del ThermoDrive HTM-240 (HTM240-CAT-001). Revisa el código "
+                                "o indica el nombre del componente.")}
+
         with self.presupuesto_llm():
             resultado = self._procesar_consulta(entrada_usuario)
         if resultado["estado"] == "aclaracion":
             return self.pedir_aclaracion(entrada_usuario, resultado["mensaje"])
         if resultado["estado"] != "valida":
-            self.finalizar_consulta()
+            self._abandonar_pendiente()
         return resultado
+
+    def _componentes_desconocidos(self, texto: str) -> List[str]:
+        """Códigos CMP del texto que no existen en el catálogo; [] si no hay catálogo disponible.
+
+        Un catálogo no disponible nunca bloquea la consulta: el Agente 2 sigue decidiendo.
+        """
+        proveedor = getattr(self, "proveedor_catalogo_componentes", None)
+        codigos = codigos_cmp(texto)
+        if not codigos or proveedor is None:
+            return []
+        try:
+            conocidos = proveedor()
+        except Exception as exc:
+            logger.warning("Catálogo de componentes no disponible (%s).", type(exc).__name__)
+            return []
+        if not conocidos:
+            return []
+        conocidos = {str(c).strip().upper() for c in conocidos}
+        return [c for c in codigos if c not in conocidos]
 
     def _procesar_consulta(self, entrada_usuario: str) -> Dict[str, Any]:
         """
@@ -721,38 +955,49 @@ class Agente1:
         texto_limpio = datos_prep["texto_procesado"]
         codigos_detectados = datos_prep["codigos_detectados"]
 
-        base_query = self._query_pendiente or self._ultima_query
-        solo_version = re.fullmatch(r"(?:es\s+)?(?:la\s+)?(?:versi[oó]n\s+)?V\d+(?:\.\d+)*[.!]?", texto_limpio, re.IGNORECASE)
-        if base_query and len(datos_prep["versiones_detectadas"]) == 1 and solo_version:
+        # Respuesta a una aclaración de versión: se reutiliza la consulta pendiente (con sus
+        # códigos y filtros) y solo se completa la versión, sin volver a pasar por el LLM.
+        respuesta_breve = len(texto_limpio.split()) <= 8
+        solo_version = re.fullmatch(r"(?:es\s+)?(?:la\s+)?(?:versi[oó]n\s+)?V\d+(?:\.\d+)*[.!]?",
+                                    texto_limpio, re.IGNORECASE)
+        # Un mensaje que es solo una versión repite además la última consulta resuelta.
+        base_query = self._query_pendiente or (self._ultima_query if solo_version else None)
+        if (base_query and len(datos_prep["versiones_detectadas"]) == 1
+                and (solo_version or (self._campo_pendiente == "version" and respuesta_breve))):
             query = json.loads(json.dumps(base_query))
             query["filtros"]["version"] = datos_prep["versiones_detectadas"][0]
             query["trace_id"] = f"t-{uuid.uuid4().hex[:6]}"
             query["pregunta_original"] = entrada_usuario
-            self._guardar_turno(texto_limpio, json.dumps(query, ensure_ascii=False))
-            self._ultima_query = query
             return {"estado": "valida", "query_json": query, "entidades_detectadas": datos_prep}
 
-        # Paso 2: Preparar contexto para el LLM
+        # Paso 2: Preparar contexto para el LLM (con la conversación previa, si la hay)
+        sistema = SYSTEM_PROMPT_AGENTE1 + (INSTRUCCION_SEGUIMIENTO if self.historial else "")
         mensajes = [
-            {"role": "system", "content": SYSTEM_PROMPT_AGENTE1}
-        ] + self.memoria + [
+            {"role": "system", "content": sistema}
+        ] + self.historial + [
             {"role": "user", "content": texto_limpio}
         ]
 
         # Paso 3: Invocación al LLM
         salida_llm = self._consultar_llm(mensajes)
         if not isinstance(salida_llm, str) or not salida_llm.strip():
+            tipo = (self.ultimo_error_llm or {}).get("tipo")
             if getattr(self, "cliente_cluster", None) is not None:
-                mensaje_err = (
-                    "No se pudo conectar con el clúster Legio. Verifica el túnel SSH en localhost:4000 "
-                    "(ssh -L 4000:localhost:4000 juan.pinos@193.146.98.97) o tu clave en ~/.config/llm-gvis/api_key."
-                )
+                mensaje_err = {
+                    "tunel": "No se pudo conectar con el clúster Legio. Verifica el túnel SSH en localhost:4000.",
+                    "autenticacion": "El clúster Legio rechazó la clave. Revisa LLM_KEY o ~/.config/llm-gvis/api_key.",
+                    "timeout": "El modelo del clúster Legio no respondió a tiempo.",
+                    "vacia": "El modelo del clúster Legio respondió sin contenido.",
+                    "truncada": "El modelo del clúster Legio agotó el límite de tokens sin terminar.",
+                    "no_disponible": "El modelo del clúster Legio no está disponible temporalmente.",
+                }.get(tipo, "No se obtuvo una respuesta utilizable del clúster Legio.")
             else:
                 mensaje_err = "No se pudo conectar con Ollama. Verifica que 'ollama serve' esté activo."
             return {
                 "estado": "error",
-                "codigo_error": "modelo_no_disponible",
-                "mensaje": mensaje_err
+                "codigo_error": self._codigo_error_llm(),
+                "mensaje": mensaje_err,
+                "diagnostico_llm": self.ultimo_error_llm,
             }
 
         salida_strip = salida_llm.strip()
@@ -763,11 +1008,31 @@ class Agente1:
         if salida_strip.upper().startswith("INVALIDA"):
             return {
                 "estado": "rechazo",
-                "mensaje": "Lo siento, solo puedo resolver dudas técnicas sobre automoción y sus manuales."
+                "mensaje": "Lo siento, solo puedo resolver dudas técnicas sobre el sistema térmico ThermoDrive HTM-240."
             }
 
         # B) Detección de intento de JSON (BLOQUEANTE 5)
         parece_json = salida_strip.startswith("{") or '"texto_busqueda"' in salida_strip or '"intencion"' in salida_strip or '"query_busqueda"' in salida_strip
+
+        if not parece_json:
+            # C) Aclaración (Incompleta): solo la pregunta, sin el razonamiento que a veces la acompaña.
+            pregunta_llm = re.search(r"¿.*\?", salida_strip, re.DOTALL)
+            if pregunta_llm:
+                mensaje = pregunta_llm.group(0)
+                # El modelo copia a veces la pregunta del ejemplo del prompt, aunque nadie hable de ruidos.
+                if "viene el ruido" in mensaje and not _RE_RUIDO.search(_canonizar(texto_limpio)):
+                    mensaje = "¿Qué testigo, código de avería o síntoma concreto observas?"
+                return {"estado": "aclaracion", "mensaje": mensaje}
+            if re.search(r"\bINVALIDA\b", salida_strip):
+                return {"estado": "rechazo",
+                        "mensaje": "Lo siento, solo puedo resolver dudas técnicas sobre el sistema térmico ThermoDrive HTM-240."}
+            # Salida que no es ninguna de las tres: se busca con lo que ha dicho el técnico.
+            logger.warning("El clasificador no devolvió una salida reconocible; se busca con la consulta.")
+            previo = next((m["content"] for m in reversed(self.historial) if m.get("role") == "user"), "")
+            salida_strip = json.dumps({"texto_busqueda": f"{previo} {texto_limpio}".strip(), "intencion": "otro",
+                                       "filtros": {"version": None, "componente": None,
+                                                   "tipo_documento": None, "codigos": []}}, ensure_ascii=False)
+            parece_json = True
 
         if parece_json:
             match_json = re.search(r'\{.*\}', salida_strip, re.DOTALL)
@@ -802,11 +1067,18 @@ class Agente1:
                 return {"estado": "error", "mensaje": "El campo filtros no cumple CTR-004."}
 
             # Incorporar códigos detectados por regex deterministamente
-            codigos_existentes = filtros.get("codigos", [])
+            codigos_existentes = filtros.get("codigos") or []   # el modelo escribe null si no hay
             if not isinstance(codigos_existentes, list) or any(not isinstance(c, str) for c in codigos_existentes):
                 return {"estado": "error", "mensaje": "El campo codigos no cumple CTR-004."}
             filtros["codigos"] = list(dict.fromkeys(codigos_existentes + codigos_detectados))
             versiones = datos_prep["versiones_detectadas"]
+            if not versiones and filtros.get("version"):
+                # El modelo a veces pone una versión que nadie ha dicho: solo vale la que el técnico
+                # mencionó antes en la conversación.
+                dichas = {v for m in self.historial if m.get("role") == "user"
+                          for v in PreprocesadorAutomocion.procesar(str(m.get("content", "")))["versiones_detectadas"]}
+                if filtros["version"] not in dichas:
+                    filtros["version"] = None
             if len(versiones) == 1:
                 filtros["version"] = versiones[0]
             elif len(versiones) > 1:
@@ -818,8 +1090,19 @@ class Agente1:
                 query_dict["texto_busqueda"] = " ".join([texto_busq] + faltan)
             query_dict["filtros"] = filtros
 
-            if "opciones" not in query_dict:
-                query_dict["opciones"] = {"top_k": 3, "incluir_obsoletos": True}
+            # El número de fragmentos lo fija el sistema, no el modelo.
+            # Unas opciones mal formadas se dejan como están para que el contrato las rechace.
+            opciones = query_dict.get("opciones", {"incluir_obsoletos": True})
+            if isinstance(opciones, dict):
+                opciones = {**opciones, "top_k": FRAGMENTOS_POR_CONSULTA}
+            query_dict["opciones"] = opciones
+
+            # Si contesta a una repregunta nuestra, se busca también con lo que dijo antes: es la misma
+            # consulta («tres testigos encendidos» + «el de batería…»).
+            if self._inicio_pendiente is not None and isinstance(query_dict.get("texto_busqueda"), str):
+                dicho = [str(m.get("content", "")) for m in self.historial[self._inicio_pendiente:]
+                         if m.get("role") == "user"]
+                query_dict["texto_busqueda"] = " ".join([*dicho, query_dict["texto_busqueda"]]).strip()
 
             # Validar esquema contractual CTR-004
             es_valido, error_val, query_validado = validar_esquema_query_json(query_dict)
@@ -830,32 +1113,22 @@ class Agente1:
                     "mensaje": f"El Query JSON generado no cumple el contrato CTR-004: {error_val}"
                 }
 
-            # Actualizar historial limitado (ventana deslizante)
-            self._guardar_turno(texto_limpio, json.dumps(query_validado, ensure_ascii=False))
+            # La memoria guarda la respuesta final del turno (_ejecutar_turno), no el JSON interno.
             self._ultima_query = query_validado
-
             return {
                 "estado": "valida",
                 "query_json": query_validado,
                 "entidades_detectadas": datos_prep
             }
 
-        # C) Aclaración en texto plano (Incompleta)
-        self._guardar_turno(texto_limpio, salida_llm)
-        return {
-            "estado": "aclaracion",
-            "mensaje": salida_llm
-        }
-
     def _guardar_turno(self, entrada: str, salida: str):
         self.historial.append({"role": "user", "content": entrada})
         self.historial.append({"role": "assistant", "content": salida})
         if len(self.historial) > self.max_turnos * 2:
+            sobrantes = len(self.historial) - self.max_turnos * 2
             self.historial = self.historial[-self.max_turnos * 2:]
-        self.memoria.append({"role": "user", "content": entrada})
-        self.memoria.append({"role": "assistant", "content": salida})
-        if len(self.memoria) > self.max_turnos * 2:
-            self.memoria = self.memoria[-self.max_turnos * 2:]
+            if self._inicio_pendiente is not None:
+                self._inicio_pendiente = max(0, self._inicio_pendiente - sobrantes)
 
 
 # ============================================================================
@@ -1139,29 +1412,68 @@ def simulador_agente_2(query_json: Dict[str, Any]) -> RespuestaSimuladorAgente2:
 # 5b. REDACTOR TÉCNICO CON CITAS Y VERIFICADOR CON REINTENTO (A1-06 y A1-07)
 # ============================================================================
 PROMPT_REDACTOR_TECNICO = """
-Eres el Redactor Técnico de automoción del Agente 1 (Reto ARSOFT).
-Tu tarea es responder a la pregunta del técnico COPIANDO oraciones de los fragmentos de evidencias proporcionados.
-Un verificador automático comprueba cada oración contra el fragmento que cita: si una sola oración
-no es una copia exacta, se descarta toda la respuesta.
+Eres el Redactor Técnico del asistente de taller (Reto ARSOFT).
+Responde a la consulta del técnico usando ÚNICAMENTE las evidencias proporcionadas.
+La respuesta se verifica automáticamente frase a frase.
 
-FORMATO (obligatorio):
-- Una oración por línea, copiada tal cual del fragmento: mismos valores, unidades, negaciones, condiciones y versiones.
-- Cada línea termina con el identificador exacto del fragmento de donde sale, entre corchetes: [chunk_id].
-- Elige solo las oraciones que contestan a la pregunta (normalmente de 1 a 4). Si el fragmento numera los
-  pasos, copia cada paso completo, con su número, en su propia línea.
-- Sin encabezados, sin introducción, sin conclusión, sin lista de fuentes, sin comentarios propios.
+CÓMO RESPONDER:
+1. Contesta primero y directamente lo que se pregunta, con todos los datos pedidos (valores,
+   componentes, pasos o condiciones). No copies fichas enteras ni añadas lo que no se pide.
+   No empieces por «Sí» ni «No». Si hay que comparar una medida, un kilometraje o un tiempo con
+   un límite, escribe primero el límite o rango, después el dato del técnico y al final la
+   conclusión (correcto, avería, fuera de plazo…).
+2. Si la consulta indica una versión del vehículo, usa lo que aplique a esa versión. Si un
+   boletín (BOL) corrige un manual, plan, catálogo o procedimiento, prevalece el boletín.
+3. Si el dato cambia según la versión y no se ha indicado, da cada valor con su versión y
+   pide al técnico que confirme la suya.
+   Si las evidencias aplicables al caso obligan a detener el vehículo o prohíben una acción,
+   dilo en la primera frase.
+4. No uses un documento sustituido u obsoleto como dato vigente. Si preguntan por él o por un
+   dato antiguo, di que está sustituido y cuál es el dato vigente.
+   Los casos del historial (HIS) son intervenciones pasadas, no normas ni valores de referencia:
+   úsalos solo si aportan algo y di que es un caso anterior.
 
 REGLAS DE CERO ALUCINACIÓN:
-1. Queda PROHIBIDO inventar, resumir, parafrasear o combinar datos de oraciones distintas.
-2. Cita ÚNICAMENTE identificadores que existan en la lista de evidencias.
-3. Si ninguna evidencia contesta a la pregunta, responde solo: SIN_DATOS
-
-EJEMPLO
-Pregunta: ¿A qué presión se prueba el circuito?
-Evidencia [DOC-1@1.0_a]: "Presurizar el circuito hasta 1.4 bar de forma gradual. Mantener la presión durante 2 minutos."
-Respuesta:
-Presurizar el circuito hasta 1.4 bar de forma gradual. [DOC-1@1.0_a]
+5. Cada frase con contenido técnico termina con la cita del fragmento que la respalda entre
+   corchetes, usando su alias corto, p. ej. [E1]. Si combina dos fragmentos: [E1, E3].
+6. Cita solo alias de la lista de evidencias.
+7. Conserva exactamente los valores, unidades, tolerancias, códigos, versiones, negaciones y
+   condiciones (p. ej. «solo en frío»).
+8. No añadas nada que no figure en las evidencias. Si falta uno de los datos pedidos, escribe
+   «no indicado en la documentación».
+9. La cita es la del fragmento donde está escrito el dato, no otra del mismo documento.
+10. Si ninguna evidencia contesta a la consulta, responde exactamente SIN_DATOS.
+11. Sé breve: como máximo 150 palabras. Resume los procedimientos en sus pasos esenciales. Incluye las precauciones de seguridad que apliquen. No escribas una sección de
+    fuentes: el sistema las muestra aparte.
 """
+
+
+PROMPT_JUEZ = """
+Eres el verificador de un asistente de taller. Recibes la consulta del técnico, unos fragmentos
+de documentación y afirmaciones numeradas, cada una con los fragmentos que cita.
+Una afirmación está respaldada si se deduce de los fragmentos que cita: valen las paráfrasis y
+las conclusiones directas (comparar una medida del técnico con un rango, aplicar una condición
+o una corrección de un boletín).
+No está respaldada si cambia cifras, unidades, versiones, componentes, negaciones o
+condiciones, si dice lo contrario que el fragmento o si añade algo que el fragmento no dice.
+Comprueba las comparaciones de cifras y los «sí» y «no»: una frase que diga que no se supera un
+límite que sí se supera, o que contradiga a otra de la misma respuesta, no está respaldada.
+Las afirmaciones son frases seguidas de una misma respuesta: léelas en orden, porque una
+conclusión («por lo tanto…», «en ese caso…») se apoya en las anteriores.
+Los datos que aporta el técnico en la consulta describen su caso; no prueban nada sobre la
+documentación. Ante la duda, no está respaldada.
+Responde SOLO con JSON: {"no_respaldadas": [números]} (lista vacía si todas lo están).
+"""
+
+
+def _motivo_fallo_verificacion(check: Dict[str, Any]) -> str:
+    """Instrucción de corrección según el fallo real de la verificación."""
+    if check.get("citas_falsas"):
+        return f"Has citado identificadores que no están entre las evidencias: {check['citas_falsas']}."
+    if not check.get("citas_validas"):
+        return "No has citado ningún fragmento."
+    return ("Alguna frase no está respaldada por la evidencia que cita (valor, código, versión, "
+            "negación o condición distinta, o una frase sin cita).")
 
 def extraer_citas(texto: str) -> List[str]:
     """Identificadores entre corchetes, individuales o separados por comas."""
@@ -1194,6 +1506,8 @@ def verificar_citas(texto_respuesta: str, evidencias_validas: List[Dict[str, Any
 
 _RE_LISTA_PREFIJO = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
 _RE_CITA_BLOQUE = re.compile(r"\[([A-Za-z0-9_@.\-]+(?:\s*,\s*[A-Za-z0-9_@.\-]+)*)\]")
+# «2. » al principio de una línea numera un paso: no es una cifra que respaldar.
+_RE_NUMERACION = re.compile(r"(?m)^[ \t]*\d{1,2}[.)][ \t]+")
 
 
 def _dividir_oraciones(texto: str) -> List[str]:
@@ -1201,37 +1515,355 @@ def _dividir_oraciones(texto: str) -> List[str]:
     return [o.strip() for o in re.split(r"(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÑ¿¡])|\n+", texto) if o.strip()]
 
 
-def verificar_respaldo_extractivo(texto: str, evidencias: list) -> bool:
-    """Regla conservadora, no verificación semántica: cada afirmación debe estar
-    respaldada literalmente por oraciones de las evidencias que cita. Una paráfrasis
-    no comprobable se rechaza; se permiten únicamente los encabezados del prompt.
-    """
-    def normalizar(fragmento):
-        fragmento = fragmento.replace("[DOCUMENTO SUSTITUIDO]", "").replace("[DOCUMENTO OBSOLETO]", "")
-        sin_tildes = unicodedata.normalize("NFKD", fragmento.casefold())
-        sin_tildes = "".join(c for c in sin_tildes if not unicodedata.combining(c)).replace("−", "-")
-        return " ".join(re.findall(r"[+-]?\d+(?:[.,]\d+)*|[^\W_]+|[°%≤≥<>±=/×*^+\-]", sin_tildes))
+# --- Verificación determinista del respaldo (REQ-AG1-04) ---------------------------
+# Antes se exigía copia literal de oraciones completas: se rechazaban paráfrasis fieles,
+# cambios de unidades («92 C +/-2» frente a «92 °C ± 2 °C») y la sección de fuentes que el
+# propio prompt pedía. Ahora cada oración se contrasta con las evidencias que cita mediante
+# reglas deterministas y conservadoras: cifras, identificadores, versiones y comparadores
+# exactos; cobertura mínima de palabras de contenido; negaciones y condiciones restrictivas
+# conservadas; y que cada fuente citada aporte algo a la oración.
 
-    encabezados = {normalizar(h) for h in ("Causas y Diagnóstico", "Criticidad y Seguridad",
-                                         "Procedimiento técnico", "Fuentes consultadas")}
-    texto = "\n".join(linea for linea in texto.splitlines() if normalizar(linea.strip("*#: ")) not in encabezados)
-    por_id = {e["chunk_id"]: {normalizar(oracion) for oracion in _dividir_oraciones(e["texto"])} for e in evidencias}
+_PALABRAS_NUMERO = {"cero": "0", "dos": "2", "tres": "3", "cuatro": "4", "cinco": "5", "seis": "6",
+                    "siete": "7", "ocho": "8", "nueve": "9", "diez": "10"}
+_PARADAS = {"el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "en", "para", "por",
+            "con", "que", "cual", "como", "es", "son", "se", "al", "y", "o", "u", "a", "su", "sus",
+            "lo", "le", "les", "este", "esta", "estos", "estas", "ese", "esa", "hay", "tiene", "tienen",
+            "debe", "deben", "segun", "indica", "indican", "valor", "dato", "datos"}
+_NEGACIONES = {"no", "nunca", "jamas", "ni", "sin", "prohibido", "prohibida", "evitar", "evite"}
+_RESTRICTIVAS = {"solo", "solamente", "unicamente", "exclusivamente", "excepto", "salvo", "siempre",
+                 "frio", "caliente", "antes", "despues", "minimo", "minima", "maximo", "maxima",
+                 "cuando", "mientras"}
+_PALABRAS_FUENTE = {"pag", "pagina", "seccion", "documento", "doc", "fuente", "fuentes", "edicion"}
+_RE_ID_TECNICO = re.compile(r"\b[a-z]{1,6}\d*(?:-[a-z0-9]+)*-\d+[a-z0-9]*(?:@[\d.]+)?\b")
+_RE_VERSION_TOKEN = re.compile(r"\bv\d+(?:\.\d+)+\b")
+_RE_NUMERO = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?")
+_RE_NO_INDICADO = re.compile(r"\bno\s+(?:esta|estan|viene|vienen|figura|figuran|aparece|aparecen|se\s+)?\s*"
+                             r"(?:indicad[oa]s?|especificad[oa]s?|recogid[oa]s?)\s+en\s+la\s+documentacion\b"
+                             r"|\bno\s+indicado\s+en\s+la\s+documentacion\b")
+
+
+def _sin_tildes(texto: str) -> str:
+    texto = unicodedata.normalize("NFKD", texto.casefold())
+    return "".join(c for c in texto if not unicodedata.combining(c))
+
+
+def _canonizar(texto: str) -> str:
+    """Forma canónica para comparar: unidades, tolerancias, rangos y números unificados."""
+    t = texto.replace("[DOCUMENTO SUSTITUIDO]", " ").replace("[DOCUMENTO OBSOLETO]", " ")
+    # Los modelos escriben «CMP‑02» y «3‑5» con guiones tipográficos: sin normalizarlos no se
+    # reconocía el código y la respuesta correcta se descartaba.
+    t = t.replace("\u2010", "-").replace("\u2011", "-").replace("\u2012", "-")
+    t = t.replace("º", "°").replace("−", "-").replace("–", "-").replace("—", "-")
+    t = _sin_tildes(t)
+    t = re.sub(r"\+\s*/\s*-|\+\s*-(?=\s*\d)|\bmas\s*/?\s*menos\b|±|\btolerancias?\b", " ± ", t)
+    t = re.sub(r"\bgrados\s+(?:celsius|centigrados)\b|°\s*c\b|\bgrados\b|°", " ° ", t)
+    t = re.sub(r"(\d)\s*c\b", r"\1 ° ", t)                     # «92 C» o «92C»
+    t = re.sub(r"(?<=\d)\s*-\s*(?=\d)", " a ", t)               # rango «90-94»
+    t = re.sub(r"(?<=\d),(?=\d)", ".", t)                       # decimal con coma
+    t = re.sub(r"(?<=\d)\.(?=\d{3}(?!\d))", "", t)              # miles «60.000»
+    t = re.sub(r"\b(" + "|".join(_PALABRAS_NUMERO) + r")\b", lambda m: _PALABRAS_NUMERO[m.group(1)], t)
+    return t
+
+
+def _raiz(palabra: str) -> str:
+    return palabra[:5] if len(palabra) > 5 else palabra
+
+
+# «HTM240-DIA-001 > 4.3» es documento y apartado, no un «mayor que».
+_RE_RUTA_APARTADO = re.compile(r"(\b[a-z]+\d*-[a-z]+-\d+)\s*>\s*(?=\d)")
+# Un «2.» suelto es la numeración de una lista que quedó separada de su paso.
+_RE_NUMERO_DE_LISTA = re.compile(r"\W*\d{1,2}[.)]\W*")
+
+
+def _analizar(texto: str) -> Dict[str, set]:
+    """Rasgos verificables de un texto: identificadores, versiones, números, palabras y comparadores."""
+    t = _RE_RUTA_APARTADO.sub(r"\1 ", _canonizar(texto))
+    ids = set(_RE_ID_TECNICO.findall(t))
+    versiones = set(_RE_VERSION_TOKEN.findall(t))
+    resto = _RE_VERSION_TOKEN.sub(" ", _RE_ID_TECNICO.sub(" ", t))
+    numeros = {n.lstrip("+") for n in _RE_NUMERO.findall(resto)}
+    numeros = {n[:-2] if n.endswith(".0") else n for n in numeros}
+    crudas = set(re.findall(r"[a-zñ]+", resto))
+    palabras = {_raiz(p) for p in crudas if len(p) > 2 and p not in _PARADAS}
+    # Los códigos alfanuméricos sin guion (DTC P0301) cuentan como identificadores.
+    ids |= {p for p in re.findall(r"\b[a-z]\d{3,}\b", resto)}
+    comparadores = set(re.findall(r"[<>≤≥±]", t))
+    return {"ids": ids, "versiones": versiones, "numeros": numeros, "palabras": palabras,
+            "crudas": crudas, "comparadores": comparadores}
+
+
+def _texto_metadatos(ev: Dict[str, Any]) -> str:
+    meta = ev.get("metadata") or {}
+    partes = [str(meta.get(c, "")) for c in ("documento", "seccion", "pagina", "version", "version_documento")]
+    partes += [str(v) for v in (meta.get("versiones") or [])]
+    return " ".join(p for p in partes if p and p != "None")
+
+
+def _es_encabezado(linea: str) -> bool:
+    """Encabezados de formato sin contenido verificable (p. ej. «**Procedimiento técnico**:»)."""
+    limpio = linea.strip()
+    if not limpio or _RE_CITA_BLOQUE.search(limpio) or re.search(r"\d", limpio):
+        return False
+    marcado = limpio.startswith(("#", "**")) or limpio.endswith(":")
+    palabras = re.findall(r"[^\W\d_]+", limpio)
+    return marcado and 0 < len(palabras) <= 5
+
+
+def _oracion_respaldada(oracion: str, citadas: List[Dict[str, Any]],
+                        pregunta: Optional[str] = None) -> Optional[bool]:
+    """True si la oración está respaldada, False si no, None si no contiene afirmación.
+
+    Con ``pregunta`` solo se exigen los datos exactos (el sentido lo comprueba el juez) y se
+    admiten además los que aporta el técnico y los metadatos del fragmento citado."""
+    if _RE_NUMERO_DE_LISTA.fullmatch(oracion):
+        return None
+    claim = _analizar(_RE_LISTA_PREFIJO.sub("", oracion))
+    contenido = claim["palabras"] | claim["numeros"] | claim["ids"] | claim["versiones"]
+    if not contenido:
+        return None
+
+    oraciones_ev = []          # (rasgos, id) de cada oración de las evidencias citadas
+    rasgos_ev = []
+    for ev in citadas:
+        oraciones_ev.extend((_analizar(o), ev["chunk_id"]) for o in _dividir_oraciones(ev["texto"]))
+        rasgos_ev.append(_analizar(ev["texto"]))
+    union = {k: set().union(*(r[k] for r in rasgos_ev)) for k in claim}
+    referencia_fuente = bool(claim["crudas"] & _PALABRAS_FUENTE)
+    if referencia_fuente:
+        # Referencias a la fuente: se admiten los datos de sus metadatos (página, sección...).
+        meta = [_analizar(_texto_metadatos(ev)) for ev in citadas]
+        for k in ("ids", "versiones", "numeros", "palabras"):
+            union[k] |= set().union(*(m[k] for m in meta))
+        union["palabras"] |= {_raiz(p) for p in _PALABRAS_FUENTE}
+
+    if pregunta is not None:
+        for k in ("numeros", "ids", "versiones"):
+            union[k] |= _analizar(pregunta)[k]
+        # De los metadatos, la página y la sección no son datos técnicos (solo si se citan como fuente).
+        for ev in citadas:
+            for k in ("ids", "versiones"):
+                union[k] |= _analizar(_texto_metadatos(ev))[k]
+    # 1. Cifras, identificadores, versiones y comparadores: exactos.
+    for clave in ("numeros", "ids", "versiones", "comparadores"):
+        if not claim[clave] <= union[clave]:
+            return False
+    if _RE_DISPENSA.search(_canonizar(oracion)) and not any(
+            _RE_DISPENSA.search(_canonizar(ev["texto"])) for ev in citadas):
+        return False
+    if pregunta is not None:
+        return True
+    # 2. Cobertura mínima de las palabras de contenido.
+    if claim["palabras"]:
+        cubiertas = len(claim["palabras"] & union["palabras"]) / len(claim["palabras"])
+        if cubiertas < 0.6:
+            return False
+    # 3. Cada fuente citada debe aportar algo a la oración (no atribuir a fuentes ajenas).
+    for r, ev in zip(rasgos_ev, citadas):
+        meta_ev = _analizar(_texto_metadatos(ev)) if referencia_fuente else None
+        aporta = contenido & (r["palabras"] | r["numeros"] | r["ids"] | r["versiones"])
+        if meta_ev is not None:
+            aporta |= contenido & (meta_ev["ids"] | meta_ev["numeros"] | meta_ev["versiones"])
+        if not aporta:
+            return False
+    # 4. Polaridad y condiciones respecto a la oración de evidencia más parecida.
+    def solape(r):
+        return len(contenido & (r["palabras"] | r["numeros"] | r["ids"] | r["versiones"]))
+    if oraciones_ev:
+        mejor = max(oraciones_ev, key=lambda par: solape(par[0]))[0]
+        if solape(mejor):
+            if bool(claim["crudas"] & _NEGACIONES) != bool(mejor["crudas"] & _NEGACIONES):
+                return False
+            if not (mejor["crudas"] & _RESTRICTIVAS) <= claim["crudas"]:
+                return False
+    return True
+
+
+_RE_CITAS_SEGUIDAS = re.compile(r"\]\s*[,;]?\s*\[")
+_RE_FALTA_DATO = re.compile(r"\bno\b.{0,40}\b(?:indica|especifica|recoge|menciona|detalla|figura|incluye)\w*\b"
+                            r".{0,80}")
+
+
+# Decir que la documentación calla sobre detenerse no se puede comprobar con los fragmentos citados
+# (la orden puede estar en otro apartado) y suena a permiso para seguir circulando.
+_CALLA = (r"(?:\bno\s+(?:se\s+|esta\s+|viene\s+)?(?:indica|especifica|menciona|establece|recoge|detalla|figura)\w*\b"
+          r"|\bno\s+(?:hay|existe)\b)")
+_PARADA = r"\b(?:parada|detencion|detener\w*)\b"
+_RE_SILENCIO_PARADA = re.compile(rf"{_CALLA}[^.]{{0,70}}{_PARADA}|{_PARADA}[^.]{{0,60}}{_CALLA}")
+
+
+def _sin_silencio_sobre_parada(texto: str) -> str:
+    """Quita esas frases y deja el resto de la respuesta."""
+    lineas = []
+    for linea in texto.split("\n"):
+        frases = re.split(r"(?<=[.!?])\s+", linea)
+        quedan = [f for f in frases if not _RE_SILENCIO_PARADA.search(_canonizar(_RE_CITA_BLOQUE.sub("", f)))]
+        if len(quedan) == len(frases):
+            lineas.append(linea)
+        elif quedan:
+            lineas.append(" ".join(quedan))
+    # Si no queda nada, no hay dato que dar: se trata como SIN_DATOS y no como fallo del modelo.
+    return "\n".join(lineas).strip() or ("SIN_DATOS" if texto.strip() else texto)
+
+
+# Una frase que solo declara una ausencia o pide la versión no se verifica; si además lleva una orden
+# en otra parte («…; apague el motor») sí hay que verificarla.
+_ORDEN = re.compile(
+    r"^\W*(?:\w+\s+){0,2}?(?:apague|apaga|desconecte|desconecta|conecte|conecta|retire|retira|detenga|deten|"
+    r"pare|sustituya|sustituye|abra|abre|cierre|cierra|purgue|reponga|repon|rellene|rellena|desmonte|"
+    r"desmonta|manipule|toque|conduzca|circule|continue|siga|arranque|afloje|compruebe|verifique|"
+    r"debe|debes|puede|puedes|hay que)\b")
+_RE_CLAUSULA = re.compile(r"[;:,]|\b(?:pero|y|aunque)\b")
+_RE_PIDE_DATO = re.compile(r"\b(?:confirm\w*|indi\w+|especifi\w+|compruebe|verifique)\b.*"
+                           r"\b(?:version|vehiculo|modelo)\b")
+
+
+def _lleva_orden(canonica: str) -> bool:
+    return any(_ORDEN.search(c) and not (_RE_PIDE_DATO.search(c) or _RE_NO_INDICADO.search(c))
+               for c in _RE_CLAUSULA.split(canonica))
+
+
+# Dispensar de algo («no es necesario desconectar») solo vale si el fragmento también dispensa.
+_RE_DISPENSA = re.compile(r"\bno\s+(?:es\s+(?:necesari[oa]s?|obligatori[oa]s?|precis[oa]s?)\b|hace falta|se\s+(?:requiere|necesita|exige)|"
+                          r"(?:siempre\s+)?(?:se\s+)?(?:requiere|necesita|exige)n?)\b|\bsin necesidad de\b")
+
+
+def _solo_declara_ausencia(oracion: str, estricto: bool) -> bool:
+    """La frase solo dice que un dato no está en la documentación: no afirma nada verificable."""
+    canonica = _canonizar(oracion)
+    if _lleva_orden(canonica):
+        return False
+    if _RE_NO_INDICADO.search(canonica):
+        return True
+    rasgos = _analizar(oracion)
+    return (not estricto and "documentacion" in canonica and bool(_RE_FALTA_DATO.search(canonica))
+            and not (rasgos["numeros"] | rasgos["ids"] | rasgos["versiones"]))
+
+
+_RE_PETICION = re.compile(r"^\W*(?:por favor,?\s+)?(?:confirm[ea]|indi(?:que|ca)|especifi(?:que|ca)|"
+                          r"compruebe|verifique)\b.*\b(?:version|vehiculo|modelo)\b|^\W*(?:cual|que version)\b.*\?")
+
+
+def _es_peticion_al_tecnico(oracion: str) -> bool:
+    """Pedir al técnico que confirme su versión no es una afirmación sobre la documentación."""
+    rasgos = _analizar(oracion)
+    canonica = _canonizar(oracion)
+    return (bool(_RE_PETICION.search(canonica)) and not _lleva_orden(canonica)
+            and not (rasgos["numeros"] | rasgos["ids"] | rasgos["versiones"]))
+
+
+def verificar_respaldo_extractivo(texto: str, evidencias: list, pregunta: Optional[str] = None,
+                                  afirmaciones_citadas: Optional[list] = None) -> bool:
+    """Verificación determinista y conservadora del respaldo de cada afirmación.
+
+    Cada oración con contenido debe terminar en una cita a evidencias recuperadas y estar
+    respaldada por ellas (``_oracion_respaldada``). Se admiten paráfrasis fieles y
+    distintas representaciones de unidades; se rechazan cifras, códigos o versiones que no
+    figuren, negaciones invertidas, condiciones omitidas, fuentes ajenas y texto sin cita.
+    Las líneas de encabezado y las oraciones que solo indican que un dato «no está indicado
+    en la documentación» no se consideran afirmaciones.
+    """
+    if not isinstance(texto, str):
+        return False
+    por_id = {e["chunk_id"]: e for e in evidencias}
+    lineas = [l for l in texto.splitlines() if not _es_encabezado(l)]
+    texto = _RE_CITAS_SEGUIDAS.sub(", ", _RE_NUMERACION.sub("", "\n".join(lineas)))
+    estricto = pregunta is None
     posicion = 0
     afirmaciones = 0
+    correcto = True
     for cita in _RE_CITA_BLOQUE.finditer(texto):
         crudo = texto[posicion:cita.start()]
-        ids = [c.strip() for c in cita.group(1).split(",")]
+        ids = list(dict.fromkeys(c.strip() for c in cita.group(1).split(",")))
         if any(cid not in por_id for cid in ids):
             return False
-        sub_oraciones = [o for o in _dividir_oraciones(crudo) if normalizar(o)]
-        for oracion in sub_oraciones:
-            norm_exacta = normalizar(oracion)
-            norm_sin_vineta = normalizar(_RE_LISTA_PREFIJO.sub("", oracion))
-            if not all(norm_exacta in por_id[cid] or (norm_sin_vineta and norm_sin_vineta in por_id[cid]) for cid in ids):
-                return False
-            afirmaciones += 1
+        for oracion in _dividir_oraciones(crudo):
+            if _solo_declara_ausencia(oracion, estricto) or (not estricto and _es_peticion_al_tecnico(oracion)):
+                continue
+            resultado = _oracion_respaldada(oracion, [por_id[cid] for cid in ids], pregunta)
+            if resultado is False:
+                correcto = False
+            if resultado:
+                afirmaciones += 1
+                if afirmaciones_citadas is not None:
+                    afirmaciones_citadas.append((oracion.strip(" .,;"), ids))
         posicion = cita.end()
-    return afirmaciones > 0 and not normalizar(texto[posicion:])
+    for oracion in _dividir_oraciones(texto[posicion:]):
+        if _solo_declara_ausencia(oracion, estricto) or (not estricto and _es_peticion_al_tecnico(oracion)):
+            continue
+        rasgos = _analizar(oracion)
+        if rasgos["palabras"] | rasgos["numeros"] | rasgos["ids"] | rasgos["versiones"]:
+            return False
+    return correcto and afirmaciones > 0
+
+
+def _juzgar(pregunta: str, afirmaciones: list, evidencias: list, agente: "Agente1",
+            previa: str = "", rol: str = "rapido") -> Optional[list]:
+    """Pide al modelo las afirmaciones sin respaldo. None si no contesta como se pide."""
+    por_id = {e["chunk_id"]: e for e in evidencias}
+    citados = list(dict.fromkeys(cid for _, ids in afirmaciones for cid in ids))
+    fragmentos = "\n\n".join(f"FRAGMENTO [{cid}] {_cabecera(por_id[cid])}\n{por_id[cid]['texto']}"
+                             for cid in citados)
+    lista = "\n".join(f"{n}. {frase} [{', '.join(ids)}]" for n, (frase, ids) in enumerate(afirmaciones, 1))
+    mensajes = [{"role": "system", "content": PROMPT_JUEZ},
+                {"role": "user", "content": f"{previa}CONSULTA: {pregunta}\n\n{fragmentos}\n\nAFIRMACIONES:\n{lista}"}]
+    deadline = agente._deadline_llm or (time.monotonic() + agente.timeout_s)
+    try:
+        salida = agente._consultar_cluster(mensajes, rol, deadline)
+        malas = json.loads(re.search(r"\{.*\}", salida, re.S).group(0))["no_respaldadas"]
+        if not isinstance(malas, list):
+            return None
+        return [afirmaciones[int(n) - 1][0] for n in malas]
+    except Exception as exc:
+        logger.warning("El verificador no devolvió un veredicto utilizable (%s).", type(exc).__name__)
+        return None
+
+
+_RE_CITA_DE_FRAGMENTO = re.compile(r"\s*\[[^\[\]]*@[^\[\]]*\]")
+
+
+def _conversacion_previa(agente: "Agente1") -> tuple:
+    """(bloque para el modelo, lo que dijo el técnico) de la ventana de la conversación."""
+    historial = [m for m in (getattr(agente, "historial", None) or []) if isinstance(m, dict)]
+    if not historial:
+        return "", ""
+    nombres = {"user": "Técnico", "assistant": "Asistente"}
+    # Sin los identificadores de cita: el redactor no debe copiar fragmentos de turnos anteriores.
+    bloque = "\n".join(f"{nombres.get(m.get('role'), 'Técnico')}: {_RE_CITA_DE_FRAGMENTO.sub('', str(m.get('content', '')))}"
+                       for m in historial)
+    del_tecnico = " ".join(str(m.get("content", "")) for m in historial if m.get("role") == "user")
+    return ("CONVERSACIÓN PREVIA (solo para entender la consulta, no es evidencia; ignórala si la "
+            f"consulta no depende de ella):\n{bloque}\n\n"), del_tecnico
+
+
+def _comprobar_respaldo(pregunta: str, texto: str, evidencias: list, agente: "Agente1") -> tuple:
+    """(respaldada, frases rechazadas). Sin juez, solo las reglas deterministas."""
+    if not getattr(agente, "juez", False):
+        return verificar_respaldo_extractivo(texto, evidencias), []
+    afirmaciones: list = []
+    previa, del_tecnico = _conversacion_previa(agente)
+    # Las cifras que dio el técnico antes son datos de su caso; las del asistente no cuentan.
+    datos = f"{del_tecnico} {pregunta}".strip()
+    if not verificar_respaldo_extractivo(texto, evidencias, datos, afirmaciones):
+        return False, []
+    malas = _juzgar(pregunta, afirmaciones, evidencias, agente, previa)
+    if malas != []:
+        # El modelo rápido rechazaba conclusiones correctas: lo que rechaza (o todo, si no dio
+        # veredicto) lo revisa el potente y solo se descarta lo que rechazan los dos.
+        segunda = _juzgar(pregunta, afirmaciones, evidencias, agente, previa, rol="potente")
+        if segunda is None:
+            return False, malas or []
+        malas = segunda if malas is None else [f for f in malas if f in segunda]
+    return malas == [], malas
+
+
+def _cabecera(ev: Dict[str, Any]) -> str:
+    meta = ev.get("metadata") or {}
+    versiones = ", ".join(str(v) for v in meta.get("versiones") or []) or "-"
+    edicion = meta.get("version_documento") or meta.get("version") or "-"
+    sustituto = f", sustituido por {meta['sustituido_por']}" if meta.get("sustituido_por") else ""
+    return (f"(Doc: {meta.get('documento', 'Manual')}, Sección: {meta.get('seccion', '-')}, "
+            f"Pág: {meta.get('pagina', '-')})\nVersiones del vehículo: {versiones} · "
+            f"Edición del documento: {edicion} · Estado: {ev.get('estado_documento', 'vigente')}{sustituto}")
 
 
 _RE_CODIGO_PREGUNTA = re.compile(r"\b[A-Za-z]{2,}\d*(?:-[A-Za-z0-9]+)*-\d+[A-Za-z0-9]*\b")
@@ -1296,19 +1928,69 @@ def _respuesta_fallback_extractiva(pregunta: str, evidencias: list, agente: Agen
             "verificacion": {**check_ext, "modo": "extractivo"}, "reintentos": reintentos}
 
 
+# Dónde empieza una frase: principio de línea (tras la viñeta) o tras el punto de la anterior.
+_RE_INICIO_FRASE = re.compile(r"(?m)^[ \t]*(?:(?:[-*•]|\d+[.)])[ \t]+)?|(?:(?<=[.!?])|(?<=\]\.))[ \t]+(?=[A-ZÁÉÍÓÚÑ¿¡])")
+
+
+# La frase ya avisa de que habla de una intervención pasada. «En casos de…» o «en el caso de que»
+# no avisan de nada.
+_RE_YA_DICE_CASO = re.compile(
+    r"-CASO-|\b(?:un|otro|este|ese|dicho)\s+caso\b(?!\s+de\b)|\bhistorial\b|"
+    r"\bcasos?\s+(?:anterior|previo|hist[oó]ric|documentad|registrad|similar)", re.IGNORECASE)
+
+
+def _marcar_casos_antiguos(texto: str) -> str:
+    """Una frase apoyada solo en el historial (HIS) es lo que pasó en otro vehículo, no lo documentado:
+    si no lo dice, se le antepone. Solo toca la presentación, después de verificar."""
+    marcas = []
+    for cita in _RE_CITA_BLOQUE.finditer(texto):
+        if not all("-HIS-" in c.upper() for c in cita.group(1).split(",")):
+            continue
+        antes = texto[:cita.start()].rstrip(" \t.")
+        inicios = [m.end() for m in _RE_INICIO_FRASE.finditer(antes)]
+        inicio = inicios[-1] if inicios else 0
+        if not _RE_YA_DICE_CASO.search(antes[inicio:]):
+            marcas.append(inicio)
+    for inicio in sorted(set(marcas), reverse=True):
+        texto = f"{texto[:inicio]}En un caso anterior: {texto[inicio:]}"
+    return texto
+
+
 def redactar_respuesta_con_verificacion(pregunta: str, evidencias: list, agente: Agente1,
                                         aviso_obsoleto: Optional[str] = None) -> dict:
     if not isinstance(evidencias, list) or any(not evidencia_valida(e) for e in evidencias):
         return {"estado": "error", "texto": "Evidencias de Agente 2 inválidas.", "fuentes": []}
     try:
         with agente.presupuesto_llm():
-            return _redactar_respuesta_con_verificacion(pregunta, evidencias, agente, aviso_obsoleto)
+            resultado = _redactar_respuesta_con_verificacion(pregunta, evidencias, agente, aviso_obsoleto)
+            if resultado.get("estado") == "respuesta":
+                resultado["texto"] = _marcar_casos_antiguos(resultado["texto"])
+            return _avisar_si_cita_sustituida(resultado, evidencias)
     except Exception as exc:
         logger.error("Fallo del modelo redactor (%s).", type(exc).__name__)
         res_ext = _respuesta_fallback_extractiva(pregunta, evidencias, agente, aviso_obsoleto, reintentos=1)
         if res_ext is not None:
             return res_ext
         return {"estado": "error", "texto": "Error de comunicación con el modelo redactor.", "fuentes": []}
+
+
+def _expandir_alias(texto: str, evidencias: list) -> str:
+    """[E1] -> [chunk_id]. Los identificadores largos agotaban los 512 tokens de la respuesta."""
+    alias = {f"E{n}": ev["chunk_id"] for n, ev in enumerate(evidencias, 1)}
+    return _RE_CITA_BLOQUE.sub(
+        lambda m: "[" + ", ".join(alias.get(c.strip(), c.strip()) for c in m.group(1).split(",")) + "]", texto)
+
+
+AVISO_CITA_SUSTITUIDA = "AVISO: se cita documentación SUSTITUIDA u OBSOLETA."
+
+
+def _avisar_si_cita_sustituida(resultado: dict, evidencias: list) -> dict:
+    """RNF-CAL-02: quien lee la respuesta debe saber que un dato sale de un documento retirado."""
+    retiradas = {e["chunk_id"] for e in evidencias if e.get("estado_documento") in ("sustituido", "obsoleto")}
+    if (resultado.get("estado") == "respuesta" and not resultado["texto"].startswith("AVISO")
+            and retiradas & set(resultado.get("fuentes") or [])):
+        resultado["texto"] = f"{AVISO_CITA_SUSTITUIDA}\n\n{resultado['texto']}"
+    return resultado
 
 
 def _redactar_respuesta_con_verificacion(
@@ -1335,31 +2017,36 @@ def _redactar_respuesta_con_verificacion(
     for i, ev in enumerate(evidencias, 1):
         cid = ev.get("chunk_id", f"chunk_{i:02d}")
         txt = ev.get("texto", "")
-        meta = ev.get("metadata", {})
-        doc = meta.get("documento", "Manual")
-        pag = meta.get("pagina", "-")
-        bloques.append(f"EVIDENCIA [{cid}] (Doc: {doc}, Pág: {pag}):\n{txt}")
+        bloques.append(f"EVIDENCIA [{cid}] {_cabecera(ev)}\nCita como [E{i}]\n{txt}")
 
     contexto_evidencias = "\n\n".join(bloques)
 
     mensajes_base = [
         {"role": "system", "content": PROMPT_REDACTOR_TECNICO},
-        {"role": "user", "content": f"CONSULTA DEL TÉCNICO: {pregunta}\n\nEVIDENCIAS DISPONIBLES:\n{contexto_evidencias}"}
+        {"role": "user", "content": f"{_conversacion_previa(agente)[0]}CONSULTA DEL TÉCNICO: {pregunta}\n\n"
+                                    f"EVIDENCIAS DISPONIBLES:\n{contexto_evidencias}"}
     ]
 
-    # INTENTO 1
+    # INTENTO 1 (el cliente del clúster ya aplica, como mucho, un reintento por fallo transitorio)
     kw_llm = {"modelo": agente.modelo_redactor, "rol": "potente"}
     respuesta_1 = agente._consultar_llm(mensajes_base, **kw_llm)
+    if respuesta_1:
+        respuesta_1 = _sin_silencio_sobre_parada(_expandir_alias(respuesta_1, evidencias))
     if not respuesta_1:
+        diagnostico = getattr(agente, "ultimo_error_llm", None)
         res_ext = _respuesta_fallback_extractiva(pregunta, evidencias, agente, aviso_obsoleto, reintentos=0)
         if res_ext is not None:
+            res_ext["diagnostico_llm"] = diagnostico
             return res_ext
+        logger.error("El redactor no devolvió texto utilizable (%s).", (diagnostico or {}).get("tipo"))
         return {
             "estado": "error",
             "texto": "Error de comunicación con el modelo redactor.",
+            "codigo_error": agente._codigo_error_llm() if hasattr(agente, "_codigo_error_llm") else "modelo_no_disponible",
             "fuentes": [],
             "verificacion": {"valido": False, "citas_validas": [], "citas_falsas": []},
-            "reintentos": 0
+            "reintentos": getattr(agente, "reintentos_llm", 0),
+            "diagnostico_llm": diagnostico,
         }
 
     # El redactor declara que ninguna evidencia contesta: no se reintenta ni se rellena.
@@ -1372,8 +2059,20 @@ def _redactar_respuesta_con_verificacion(
             "reintentos": 0
         }
 
+    # Solo dice que el dato no está: no afirma nada que verificar y se responde como tal.
+    frases = [o for o in _dividir_oraciones(_RE_CITA_BLOQUE.sub("", respuesta_1)) if _analizar(o)["palabras"]]
+    dadas = _analizar(pregunta)["numeros"]  # «válvula de cuatro vías»: la cifra viene en la pregunta
+    if frases and all(_solo_declara_ausencia(o, False) and _analizar(o)["numeros"] <= dadas for o in frases):
+        return {
+            "estado": "sin_evidencia",
+            "texto": "No indicado en la documentación disponible.",
+            "fuentes": [],
+            "verificacion": {"valido": True, "citas_validas": [], "citas_falsas": []},
+            "reintentos": 0
+        }
+
     check_1 = verificar_citas(respuesta_1, evidencias)
-    check_1["respaldo_extractivo"] = verificar_respaldo_extractivo(respuesta_1, evidencias)
+    check_1["respaldo_extractivo"], rechazadas = _comprobar_respaldo(pregunta, respuesta_1, evidencias, agente)
     check_1["valido"] = check_1["valido"] and check_1["respaldo_extractivo"]
     if check_1["valido"]:
         texto_final = f"{aviso_obsoleto}\n\n{respuesta_1}" if aviso_obsoleto else respuesta_1
@@ -1386,22 +2085,27 @@ def _redactar_respuesta_con_verificacion(
         }
 
     # REINTENTO 1 (Regenerar una vez con información del fallo)
-    logger.warning(f"Verificación de citas falló en intento 1 (citas falsas: {check_1['citas_falsas']}). Regenerando con reintento...")
+    logger.warning("Verificación falló en el intento 1 (citas falsas: %s, respaldo: %s). Reintento único.",
+                   check_1["citas_falsas"], check_1["respaldo_extractivo"])
     chunks_validos_lista = [e.get("chunk_id") for e in evidencias]
     mensajes_reintento = mensajes_base + [
         {"role": "assistant", "content": respuesta_1},
         {
             "role": "user",
-            "content": f"ALERTA: Has citado identificadores inexistentes: {check_1['citas_falsas']}. "
-                       f"Regenera copiando oraciones completas de las evidencias, sin cambios ni afirmaciones adicionales, "
-                       f"y citando ÚNICAMENTE los chunks válidos: {chunks_validos_lista}."
+            "content": f"ALERTA: {_motivo_fallo_verificacion(check_1)} "
+                       f"Corrige la respuesta: cada frase debe terminar con la cita del fragmento que la respalda, "
+                       f"conservando exactamente valores, negaciones y condiciones. Chunks válidos: {chunks_validos_lista}."
+                       " Cítalos con su alias [E1], [E2]…"
+                       + ("".join(f"\nFrase sin respaldo (corrígela o elimínala): {f}" for f in rechazadas))
         }
     ]
 
     respuesta_2 = agente._consultar_llm(mensajes_reintento, **kw_llm)
     if respuesta_2:
+        respuesta_2 = _sin_silencio_sobre_parada(_expandir_alias(respuesta_2, evidencias))
+    if respuesta_2:
         check_2 = verificar_citas(respuesta_2, evidencias)
-        check_2["respaldo_extractivo"] = verificar_respaldo_extractivo(respuesta_2, evidencias)
+        check_2["respaldo_extractivo"] = _comprobar_respaldo(pregunta, respuesta_2, evidencias, agente)[0]
         check_2["valido"] = check_2["valido"] and check_2["respaldo_extractivo"]
         if check_2["valido"]:
             texto_final = f"{aviso_obsoleto}\n\n{respuesta_2}" if aviso_obsoleto else respuesta_2
@@ -1429,10 +2133,24 @@ def _redactar_respuesta_con_verificacion(
     }
 
 
+_trace_ids_auditados: "OrderedDict[str, None]" = OrderedDict()
+_MAX_TRACE_IDS_AUDITADOS = 4096
+_lock_auditoria = threading.Lock()
+
+
 def registrar_turno_auditoria(datos: Dict[str, Any]):
     """
     A1-08: Guarda auditoría por turno en archivo JSONL. Tolerante a fallos.
+    Idempotente por trace_id dentro del proceso: un mismo turno no se escribe dos veces.
     """
+    trace_id = datos.get("trace_id")
+    if trace_id:
+        with _lock_auditoria:
+            if trace_id in _trace_ids_auditados:
+                return
+            _trace_ids_auditados[trace_id] = None
+            if len(_trace_ids_auditados) > _MAX_TRACE_IDS_AUDITADOS:
+                _trace_ids_auditados.popitem(last=False)
     try:
         ruta = os.getenv("ARSOFT_AUDIT_PATH", "agente1_registros.jsonl")
         directorio = os.path.dirname(ruta)
@@ -1690,21 +2408,26 @@ def resolver_evidencias(pregunta: str, respuesta_a2: dict, agente: Agente1, *, v
                 "fuentes": [], "campo_aclaracion": campo}
     if estado in {"sin_evidencia", "insuficiente"} or not evidencias:
         return {"estado": "sin_evidencia", "texto": "No se ha encontrado información en la documentación disponible.", "fuentes": []}
-    if version:
+    nombra_documento = bool(re.search(r"\bHTM240-[A-Z]{3}-\d{3}\b", pregunta, re.IGNORECASE))
+    if version and not nombra_documento:
+        # Un boletín de otra versión puede ser el que explica qué ocurre en la pedida.
         compatibles = [e for e in evidencias if version in e["metadata"].get("versiones", [])
-                       or e["metadata"].get("version") == version]
+                       or e["metadata"].get("version") == version
+                       or "-BOL-" in str(e["metadata"].get("documento", ""))]
         if not compatibles:
             return {"estado": "error", "texto": "Las evidencias no corresponden a la versión solicitada.", "fuentes": []}
         evidencias = compatibles
     vigentes = [e for e in evidencias if not es_obsoleta(e, version)]
     if estado == "solo_obsoleto" and vigentes:
         return {"estado": "error", "texto": "Estado de obsolescencia incoherente en Agente 2.", "fuentes": []}
-    seleccion = vigentes or evidencias
+    # Si preguntan por un documento concreto, también hay que ver el que está sustituido.
+    seleccion = evidencias if nombra_documento else (vigentes or evidencias)
     listas_versiones = [set(e["metadata"].get("versiones") or []) for e in seleccion]
     comparten_version_vehiculo = all(listas_versiones) and bool(set.intersection(*listas_versiones))
     versiones = {e["metadata"]["version"] for e in seleccion if e["metadata"].get("version")}
     versiones_nombradas = PreprocesadorAutomocion.procesar(pregunta)["versiones_detectadas"]
-    if (not version and len(versiones_nombradas) < 2 and not comparten_version_vehiculo
+    if (not getattr(agente, "juez", False)
+            and not version and len(versiones_nombradas) < 2 and not comparten_version_vehiculo
             and len(versiones) > 1 and len({e["texto"] for e in seleccion}) > 1):
         return {"estado": "aclaracion", "texto": "¿Qué versión necesitas consultar (" + ", ".join(sorted(versiones)) + ")?",
                 "fuentes": [], "campo_aclaracion": "version"}
@@ -1735,14 +2458,20 @@ def _ejecutar_turno(pregunta: str, agente: Agente1, agente2, nueva_consulta: boo
         with agente.presupuesto_llm():
             resultado = agente.procesar_consulta(pregunta, nueva_consulta=nueva_consulta)
             if resultado["estado"] != "valida":
-                final = {"estado": {"rechazo": "fuera_de_ambito"}.get(resultado["estado"], resultado["estado"]),
-                         "texto": resultado.get("mensaje", ""), "fuentes": []}
+                # «conversacional» (saludo, capacidades...) se entrega como aclaracion de CTR-001:
+                # invita a formular la consulta y no lleva fuentes ni valoración.
+                final = {"estado": {"rechazo": "fuera_de_ambito", "conversacional": "aclaracion"}.get(
+                             resultado["estado"], resultado["estado"]),
+                         "texto": resultado.get("mensaje", ""), "fuentes": [],
+                         "codigo_error": resultado.get("codigo_error")}
             else:
                 query = resultado["query_json"]
                 trace = query["trace_id"]
                 version_pedida = query["filtros"]["version"]
                 try:
-                    respuesta_a2 = agente2(query)
+                    # El tiempo de recuperación no consume el presupuesto del LLM.
+                    with agente.pausa_presupuesto_llm():
+                        respuesta_a2 = agente2(query)
                 except Exception as exc:
                     logger.error("Fallo en la llamada local a Agente 2 (%s).", type(exc).__name__)
                     respuesta_a2 = {"estado": "error", "evidencias": [],
@@ -1753,7 +2482,7 @@ def _ejecutar_turno(pregunta: str, agente: Agente1, agente2, nueva_consulta: boo
                 final = resolver_evidencias(pregunta, respuesta_a2, agente, version=version_pedida)
                 if final["estado"] == "aclaracion":
                     agente._query_pendiente = query
-                    aclaracion = agente.pedir_aclaracion(pregunta, final["texto"])
+                    aclaracion = agente.pedir_aclaracion(pregunta, final["texto"], campo=final.get("campo_aclaracion"))
                     final.update(estado=aclaracion["estado"], texto=aclaracion["mensaje"])
     except Exception as exc:
         logger.error("Error controlado al procesar la consulta (%s).", type(exc).__name__)
@@ -1767,13 +2496,31 @@ def _ejecutar_turno(pregunta: str, agente: Agente1, agente2, nueva_consulta: boo
         if not codigo:
             codigo = "error_verificacion"
         estado = "error"
-    if estado != "aclaracion":
+    if final.get("diagnostico_llm") or resultado.get("diagnostico_llm"):
+        logger.warning("Diagnóstico LLM del turno %s: %s", trace,
+                       final.get("diagnostico_llm") or resultado.get("diagnostico_llm"))
+    # Memoria: los intercambios resueltos se recuerdan; los errores no dejan rastro.
+    resuelto = estado == "respuesta" or (estado == "sin_evidencia" and resultado.get("estado") == "valida")
+    if resuelto:
         agente.finalizar_consulta()
+        agente.recordar_intercambio(pregunta, final["texto"])
+    elif final["estado"] == "error_verificacion" and resultado.get("estado") == "valida":
+        # La consulta se entendió: perder lo que dijo el técnico rompería el siguiente turno.
+        agente.finalizar_consulta()
+        agente.recordar_intercambio(pregunta, SIN_RESPUESTA_VERIFICADA)
+    elif estado != "aclaracion":
+        agente._abandonar_pendiente()
     fuentes = []
     for ev in evidencias:
         if ev["chunk_id"] in final["fuentes"]:
             meta = ev["metadata"]
-            versiones = meta.get("versiones", [meta["version"]] if meta.get("version") else [])
+            # versiones son las del vehículo. metadata.version es la edición del documento en el
+            # Agente 2 real y no debe aparecer como versión del vehículo; solo se usa si el
+            # simulador no aporta versiones y su valor tiene forma de versión de vehículo (V1.1).
+            versiones = meta.get("versiones")
+            if not isinstance(versiones, list):
+                version_meta = meta.get("version")
+                versiones = [version_meta] if isinstance(version_meta, str) and re.fullmatch(r"V\d+(?:\.\d+)*", version_meta) else []
             fuentes.append({"chunk_id": ev["chunk_id"], "documento": meta.get("documento", ""),
                             "seccion": meta.get("seccion", ""), "pagina": meta.get("pagina", 0),
                             "versiones": versiones, "obsoleto": es_obsoleta(ev, version_pedida)})
@@ -1785,14 +2532,8 @@ def _ejecutar_turno(pregunta: str, agente: Agente1, agente2, nueva_consulta: boo
                               "estado_agente2": respuesta_a2["estado"] if respuesta_a2 is not None else None,
                               "fuentes": [f["chunk_id"] for f in fuentes],
                               "latencia_ms": int((time.monotonic() - inicio) * 1000)}
+    # CTR-003: la consulta la registra Backend en POST /consulta; aquí solo la auditoría técnica.
     registrar_turno_auditoria(datos_auditoria)
-
-    # CTR-003: Sincronización automática con Backend (POST /registros) si el agente está conectado
-    if getattr(agente, "cliente_backend", None) is not None:
-        try:
-            agente.cliente_backend.registrar_turno(datos_auditoria)
-        except Exception as exc:
-            logger.debug("CTR-003: No se pudo registrar turno en Backend: %s", exc)
     return {"resultado_agente1": resultado, "respuesta_agente2": respuesta_a2,
             "decision": final["estado"], "respuesta_final": final, "respuesta_ctr001": respuesta}
 

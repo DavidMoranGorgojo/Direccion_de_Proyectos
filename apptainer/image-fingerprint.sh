@@ -17,9 +17,10 @@ image_source_files() {
         "$ROOT/Backend/db/init/01_conocimiento.sql")
       ;;
     agentes)
-      inputs=("$ROOT/Agents/apptainer/agentes.def" "$ROOT/Agents/requirements.txt"
+      inputs=("$ROOT/Agents/apptainer/agentes.def" "$ROOT/Agents/__init__.py" "$ROOT/Agents/requirements.txt"
         "$ROOT/Agents/service.py" "$ROOT/Agents/Agent_2"
         "$ROOT/Agents/agente1/__init__.py" "$ROOT/Agents/agente1/core.py"
+        "$ROOT/Agents/agente1/cliente_cluster.py" "$ROOT/Agents/agente1/cliente_backend.py"
         "$ROOT/shared/arsoft_http.py")
       ;;
     frontend)

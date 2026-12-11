@@ -2,6 +2,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout,
                                QWidget)
 
+from components.criticality_banner import CriticalityBanner
 from components.source_card import SourceCard
 from models.message import Message
 from models.dates import parse
@@ -29,9 +30,11 @@ class ChatMessage(QWidget):
 
     rating_requested = Signal(bool)           # True = útil (👍), False = no útil (👎)
 
-    def __init__(self, message: Message | None = None, text: str | None = None, parent=None):
+    def __init__(self, message: Message | None = None, text: str | None = None, parent=None,
+                 criticidad=None):
         super().__init__(parent)
         self.btn_up = self.btn_down = self.rating_error = None   # solo existen en respuestas valorables
+        self.criticality = None                   # distintivo, solo si hay dato documentado
         self.bubble = QFrame()
         col = QVBoxLayout(self.bubble)
         col.setContentsMargins(16, 12, 16, 10)
@@ -55,13 +58,19 @@ class ChatMessage(QWidget):
             if badges.count():
                 badges.addStretch()
                 col.addLayout(badges)
+            if criticidad is not None:
+                self.criticality = CriticalityBanner(criticidad)
+                col.addWidget(self.criticality)
             self._add_text(col, message.text, markdown=True)
             if message.sources:
                 title = QLabel("FUENTES")
                 title.setObjectName("sourcesTitle")
                 col.addWidget(title)
-                for s in message.sources:
-                    col.addWidget(SourceCard(s))
+                for n, s in enumerate(message.sources, 1):
+                    card = SourceCard(s, n)
+                    card.btn_ver.clicked.connect(
+                        lambda _=False, s=s, n=n, t=message.text: self._ver_fuente(s, t, n))
+                    col.addWidget(card)
             if message.status == STATUS_OK and message.trace_id:   # el Backend solo valora "respuesta"
                 col.addLayout(self._build_rating(message.rating))
 
@@ -81,6 +90,10 @@ class ChatMessage(QWidget):
         else:
             row.addWidget(self.bubble)
             row.addStretch()
+
+    def _ver_fuente(self, source, texto: str, numero: int) -> None:
+        from views import visor_fuentes          # se carga solo al abrir una fuente
+        visor_fuentes.abrir_visor(self.window(), source, texto, numero)
 
     # ------------------------------------------------------------ valoración
     def _build_rating(self, current: bool | None) -> QHBoxLayout:
@@ -112,11 +125,13 @@ class ChatMessage(QWidget):
             return
         for btn, value in ((self.btn_up, True), (self.btn_down, False)):
             btn.setChecked(util is value)
+        self._valorada = util is not None
+        self.set_rating_enabled(True)
 
     def set_rating_enabled(self, enabled: bool) -> None:
-        if self.btn_up is not None:
-            self.btn_up.setEnabled(enabled)
-            self.btn_down.setEnabled(enabled)
+        if self.btn_up is not None:                # un voto puesto ya no se cambia
+            self.btn_up.setEnabled(enabled and not self._valorada)
+            self.btn_down.setEnabled(enabled and not self._valorada)
 
     def show_rating_error(self, text: str) -> None:
         if self.rating_error is not None:
@@ -142,6 +157,6 @@ class ChatMessage(QWidget):
         fm = self.label.fontMetrics()
         lines = self.label.text().splitlines() or [""]
         natural = max(fm.horizontalAdvance(l) for l in lines) + 8
-        has_extras = self.bubble.findChild(SourceCard) is not None
+        has_extras = self.criticality is not None or self.bubble.findChild(SourceCard) is not None
         wanted = width - 32 if has_extras else min(natural, width - 32)
         self.label.setMinimumWidth(max(40, wanted))
