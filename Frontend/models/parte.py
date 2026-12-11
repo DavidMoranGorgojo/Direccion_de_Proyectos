@@ -102,7 +102,9 @@ class Parte:
 # línea negra fina de 0,75 pt con el texto a 9 pt y la cabecera en negrita con una línea inferior más gruesa.
 _TABLA = '<table width="100%" border="1" cellspacing="0" cellpadding="4" style="font-size:9pt; line-height:100%;">'
 _CABECERA = "font-weight:bold;"       # la línea gruesa bajo la cabecera la pone views/procedure_window.py
-_TITULOS = {1: (16, 12, 6), 2: (14, 10, 4), 3: (12, 6, 2)}     # tamaño, espacio antes y después (pt)
+_TITULOS = {1: (16, 0, 14), 2: (14, 20, 8), 3: (12, 10, 4)}    # tamaño, espacio antes y después (pt)
+# Qt no respeta el margen inferior de una tabla: tras cada una va una línea en blanco.
+_ESPACIO = '<p style="margin-top:0; margin-bottom:0;">&nbsp;</p>'
 
 
 def _titulo(nivel: int, texto: str, pagina_nueva: bool = False) -> str:
@@ -134,7 +136,7 @@ def _html_parte(parte: "Parte") -> str:
              ("Criterios de aceptación cumplidos", "Sí" if parte.criterios_cumplidos else "No"))
     trozos = [_titulo(1, "PARTE DE INTERVENCIÓN"), _titulo(2, "Datos de la intervención"), _TABLA]
     trozos += [f"<tr>{_celda(k)}{_celda(v)}</tr>" for k, v in datos]
-    trozos.append("</table>")
+    trozos.extend(["</table>", _ESPACIO])
 
     def seccion(nombre: str) -> None:
         if secciones.get(nombre):
@@ -152,7 +154,7 @@ def _html_parte(parte: "Parte") -> str:
     for paso in parte.pasos:
         trozos.append("<tr>" + _celda(paso.texto) + _celda(paso.estado) + _celda(paso.medida.strip(), centrada=True)
                       + _celda(paso.observaciones.strip()) + "</tr>")
-    trozos.append("</table>")
+    trozos.extend(["</table>", _ESPACIO])
     trozos.append(_titulo(2, "Verificación y cierre"))
     for nombre in SECCIONES_DESPUES:
         seccion(nombre)
