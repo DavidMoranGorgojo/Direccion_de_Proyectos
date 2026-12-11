@@ -2,12 +2,17 @@
 
 El Backend decide qué incidencias llegan (el administrador ve todas; cada usuario, las suyas).
 """
+import html
+import re
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QPlainTextEdit,
-                               QPushButton, QSplitter, QVBoxLayout, QWidget)
+                               QPushButton, QSplitter, QTextEdit, QVBoxLayout, QWidget)
 
 from models.dates import parse
+from models.message import numerar_citas
+from models.source import Source
 from paths import image
 from services import incidencias
 
@@ -30,10 +35,34 @@ def describe(item: dict) -> str:
                   f"Resuelta por {item.get('resuelta_por') or '—'} el {_date(item.get('resuelta_en', ''))}"]
     lines += ["", "CONVERSACIÓN"]
     for message in item.get("conversacion", []):
-        lines += ["", f"{ROLES.get(message.get('role'), message.get('role'))}: {message.get('contenido', '')}"]
-        lines += [f"    · {s.get('documento', '')} §{s.get('seccion', '')}, pág. {s.get('pagina', '')}"
-                  for s in message.get("fuentes") or []]
+        fuentes = message.get("fuentes") or []
+        contenido = numerar_citas(message.get("contenido", ""), [Source.from_dict(s) for s in fuentes])
+        lines += ["", f"{ROLES.get(message.get('role'), message.get('role'))}: {contenido}"]
+        lines += [f"    [{n}] {s.get('documento', '')} §{s.get('seccion', '')}, pág. {s.get('pagina', '')}"
+                  for n, s in enumerate(fuentes, 1)]
     return "\n".join(lines)
+
+
+def casos_html(casos: list[dict]) -> str:
+    """Cada caso con su título destacado y sus apartados sangrados. El texto del corpus se escapa."""
+    partes = ['<p style="font-weight:700;">CASOS ANTERIORES · HTM240-HIS-001</p>']
+    for caso in casos:
+        titulo = (caso.get("seccion") or "").strip()
+        partes.append(f'<p style="color:#7dd3fc; font-size:15px; font-weight:700; margin-top:18px;">'
+                      f'{html.escape(titulo)} <span style="color:#7b8494; font-size:12px; font-weight:400;">'
+                      f'pág. {html.escape(str(caso.get("pagina", "")))}</span></p>')
+        cuerpo = (caso.get("texto") or "").replace("\r", "").strip()
+        if titulo and cuerpo.startswith(titulo):
+            cuerpo = cuerpo[len(titulo):]
+        for apartado in cuerpo.split("•"):
+            texto = " ".join(apartado.split())
+            if not texto:
+                continue
+            nombre = re.match(r"([^:]{3,60}):\s*(.*)", texto)
+            contenido = (f"<b>{html.escape(nombre[1])}:</b> {html.escape(nombre[2])}" if nombre
+                         else html.escape(texto))
+            partes.append(f'<p style="margin-left:28px; margin-top:3px; margin-bottom:0;">• {contenido}</p>')
+    return "".join(partes)
 
 
 class IncidentsWindow(QWidget):
@@ -66,7 +95,7 @@ class IncidentsWindow(QWidget):
         self.list.setWordWrap(True)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)   # el texto ya salta de línea
         self.list.currentRowChanged.connect(self._on_row)
-        self.detail = QPlainTextEdit()
+        self.detail = QTextEdit()
         self.detail.setReadOnly(True)
 
         self.form = QWidget()
@@ -230,8 +259,7 @@ class IncidentsWindow(QWidget):
             self.status.setText("No hay casos del manual indexados.")
             return
         self.status.setText("Solo de consulta: no son incidencias de este histórico.")
-        self.detail.setPlainText("CASOS ANTERIORES · HTM240-HIS-001\n\n" + "\n\n".join(
-            f"{c.get('seccion', '')} (pág. {c.get('pagina', '')})\n{c.get('texto', '')}" for c in cases))
+        self.detail.setHtml(casos_html(cases))
 
     def closeEvent(self, event):
         for worker in list(self._workers):

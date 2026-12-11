@@ -59,7 +59,7 @@ _COLOR = r"(?:amarill\w+|ambar|roj\w+)"
 _LUZ_COLOR = rf"{_LUZ}(?:\s+de color)?(?:\s+{_COLOR})?(?:\s+parpade\w+)?"
 _DE = r"(?:de\s+(?:la\s+)?|del\s+)"
 _NOMBRES_TESTIGO = {                       # el orden importa: «batería de alta tensión» es TES-02
-    1: r"temperatura\s+(?:de\s+|del\s+)?(?:el\s+)?motor",
+    1: r"(?:temperatura\s+(?:de\s+|del\s+)?(?:el\s+)?)?motor\b",
     2: r"temperatura\s+(?:de\s+|del\s+)?(?:la\s+)?bateria(?:\s+de\s+alta\s+tension)?",
     3: r"(?:nivel\s+(?:bajo\s+)?(?:de\s+|del\s+)?refrigerante|refrigerante\s+bajo)",
     4: r"averia\s+general",
@@ -132,6 +132,10 @@ def _menciones(texto: str) -> tuple[list[tuple[int, int, int]], str]:
         patrones.append((numero, rf"\b{_LUZ_COLOR}\s+(?:{_DE})?{nombre}"))
         if re.search(rf"\b{_LUZ}", texto):                # «... y el de nivel de refrigerante»
             patrones.append((numero, rf"\by\s+(?:el|la)\s+(?:{_COLOR}\s+)?{_DE}{nombre}"))
+    # Sin decir «testigo»: «el rojo del motor está parpadeando». Algo que parpadea o se enciende es
+    # una luz; el líquido rojo bajo el motor, no.
+    if re.search(r"parpade|encend|encien", texto):
+        patrones.append((1, rf"\bel\s+{_COLOR}\s+{_DE}motor\b"))
     halladas, resto = [], texto
     for numero, patron in [*patrones, (0, rf"(?:\b{_LUZ}\s+(?:de\s+)?)?\btes[\s-]*0?(\d{{1,2}})\b")]:
         for m in re.finditer(patron, resto):

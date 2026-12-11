@@ -1,6 +1,5 @@
 import sys
 
-from PySide6.QtCore import QLibraryInfo, QTranslator
 from PySide6.QtWidgets import QApplication
 
 from paths import STYLE_FILE
@@ -42,6 +41,7 @@ class App:
 
 def traducir(app: QApplication) -> None:
     """Los diálogos propios de Qt (exportar, Sí/No...) salen en español."""
+    from PySide6.QtCore import QLibraryInfo, QTranslator   # el Qt simulado de los tests no los tiene
     traductor = QTranslator(app)
     if traductor.load("qtbase_es", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
         app.installTranslator(traductor)

@@ -361,7 +361,7 @@ class MainWindow(QMainWindow):
     # ----------------------------------------------------------- valoración
     def _rate(self, row: ChatMessage, msg: Message, util: bool) -> None:
         """POST /valoracion. Se marca el botón al momento; si falla, se vuelve al valor anterior."""
-        if msg.rating is util or not msg.trace_id:
+        if msg.rating is not None or not msg.trace_id:   # un voto no se cambia
             row.set_rating(msg.rating)            # el botón es marcable: se deja como estaba
             return
         previous = msg.rating

@@ -125,11 +125,13 @@ class ChatMessage(QWidget):
             return
         for btn, value in ((self.btn_up, True), (self.btn_down, False)):
             btn.setChecked(util is value)
+        self._valorada = util is not None
+        self.set_rating_enabled(True)
 
     def set_rating_enabled(self, enabled: bool) -> None:
-        if self.btn_up is not None:
-            self.btn_up.setEnabled(enabled)
-            self.btn_down.setEnabled(enabled)
+        if self.btn_up is not None:                # un voto puesto ya no se cambia
+            self.btn_up.setEnabled(enabled and not self._valorada)
+            self.btn_down.setEnabled(enabled and not self._valorada)
 
     def show_rating_error(self, text: str) -> None:
         if self.rating_error is not None:

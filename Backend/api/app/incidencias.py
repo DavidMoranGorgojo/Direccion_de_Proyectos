@@ -76,15 +76,22 @@ def _incidencia(fila: dict, con_conversacion: bool = True) -> dict:
     return datos
 
 
+def _recortar(texto: str, tope: int = 300) -> str:
+    """Corta por una palabra entera y avisa con «…»."""
+    if len(texto) <= tope:
+        return texto
+    return texto[:tope].rsplit(" ", 1)[0].rstrip(" ,.;:") + "…"
+
+
 def resumir(mensajes: list[dict], comentario: str) -> str:
     """Resumen sin modelo de lenguaje: lo que se preguntó, cómo acabó, qué se citó y las notas."""
     preguntas = [m["contenido"].strip() for m in mensajes if m["role"] == "user"]
     respuestas = [m for m in mensajes if m["role"] == "assistant"]
     lineas = []
     if preguntas:
-        lineas.append(f"Consulta inicial: {preguntas[0][:300]}")
+        lineas.append(f"Consulta inicial: {_recortar(preguntas[0])}")
     if len(preguntas) > 1:
-        lineas.append(f"Última pregunta: {preguntas[-1][:300]}")
+        lineas.append(f"Última pregunta: {_recortar(preguntas[-1])}")
     if respuestas:
         ultima = respuestas[-1]
         resultado = RESULTADOS.get(ultima["estado"]) or f"error ({ultima['codigo_error'] or 'sin código'})"

@@ -229,18 +229,17 @@ class TestValorarEnVentana(BaseFrontendTestCase):
         m.assert_called_once_with("POST", api.VALORACION_PATH, {"trace_id": "t-1", "util": True})
         self.assertIs(self.msg.rating, True)
         self.assertTrue(self.row.btn_up.isChecked())
-        self.assertTrue(self.row.btn_up.isEnabled() and self.row.btn_down.isEnabled())
+        self.assertFalse(self.row.btn_up.isEnabled() or self.row.btn_down.isEnabled())
         self.assertEqual(self.window._rating_workers, [])
 
-    def test_se_puede_cambiar_la_valoracion(self):
-        with patch("services.api.call", side_effect=[(200, {"trace_id": "t-1", "util": True}),
-                                                     (200, {"trace_id": "t-1", "util": False})]) as m:
+    def test_un_voto_puesto_no_se_puede_cambiar(self):
+        with patch("services.api.call", return_value=(200, {"trace_id": "t-1", "util": True})) as m:
             self.window._rate(self.row, self.msg, True)
             self.window._rate(self.row, self.msg, False)
-        self.assertEqual(m.call_count, 2)
-        self.assertIs(self.msg.rating, False)
-        self.assertTrue(self.row.btn_down.isChecked())
-        self.assertFalse(self.row.btn_up.isChecked())
+        self.assertEqual(m.call_count, 1)
+        self.assertIs(self.msg.rating, True)
+        self.assertTrue(self.row.btn_up.isChecked())
+        self.assertFalse(self.row.btn_down.isChecked())
 
     def test_repetir_el_mismo_valor_no_envia_nada(self):
         self.msg.rating = True
@@ -248,14 +247,11 @@ class TestValorarEnVentana(BaseFrontendTestCase):
             self.window._rate(self.row, self.msg, True)
         m.assert_not_called()
 
-    def test_si_falla_vuelve_al_valor_anterior_y_muestra_texto(self):
-        self.msg.rating = True
-        self.row.set_rating(True)
+    def test_si_falla_se_puede_reintentar_y_muestra_texto(self):
         with patch("services.api.call", return_value=(500, None)):
             self.window._rate(self.row, self.msg, False)
-        self.assertIs(self.msg.rating, True)
-        self.assertTrue(self.row.btn_up.isChecked())
-        self.assertFalse(self.row.btn_down.isChecked())
+        self.assertIsNone(self.msg.rating)
+        self.assertFalse(self.row.btn_up.isChecked() or self.row.btn_down.isChecked())
         self.assertTrue(self.row.btn_up.isEnabled() and self.row.btn_down.isEnabled())
         self.assertTrue(self.row.rating_error._visible)
         self.assertEqual(self.row.rating_error.text(), api.RATING_FAILED)
