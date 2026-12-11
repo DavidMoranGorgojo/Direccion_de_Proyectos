@@ -270,6 +270,9 @@ def _chunk_code_keys(chunk):
     for value in values:
         for token in extract_code_tokens(value):
             keys.add(code_key(token))
+            # "PRC-009" nombra el mismo documento que "HTM240-PRC-009".
+            if token.upper().startswith("HTM240-"):
+                keys.add(code_key(token[len("HTM240-"):]))
 
     return keys
 
@@ -297,6 +300,14 @@ def filter_chunks(chunks, filters=None):
     if not isinstance(include_obsolete, bool):
         raise TypeError("incluir_obsoletos debe ser booleano.")
 
+    # Un procedimiento se indexa en varios trozos y no todos repiten el código:
+    # si uno lo cita, los demás del mismo documento siguen siendo candidatos.
+    procedimientos_citados = set() if codes is None else {
+        chunk.get("documento") for chunk in chunks
+        if chunk.get("tipo_documento") == "procedimiento" and chunk.get("documento")
+        and _matches_codes(chunk, codes)
+    }
+
     filtered_chunks = []
 
     for chunk in chunks:
@@ -311,7 +322,9 @@ def filter_chunks(chunks, filters=None):
             if chunk.get("tipo_documento") not in document_types:
                 continue
 
-        if not _matches_codes(chunk, codes):
+        if not _matches_codes(chunk, codes) and not (
+                chunk.get("tipo_documento") == "procedimiento"
+                and chunk.get("documento") in procedimientos_citados):
             continue
 
         if include_obsolete is False and chunk.get("obsoleto") is True:

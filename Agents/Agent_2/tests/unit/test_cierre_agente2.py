@@ -164,7 +164,10 @@ def test_neighbors_receive_own_reranking_and_reach_output(monkeypatch, score, in
                                      {"componente": "bateria"}, {"obsoleto": True, "vigente_para": [], "sustituido_por": "NEW"}])
 def test_neighbors_preserve_hard_filters_and_applicability(monkeypatch, changes):
     neighbor = chunk("unsafe", **changes)
-    result, _ = public(monkeypatch, Session(neighbors=[neighbor]))
+    # Filtros explícitos: "refrigeracion" no está en el índice real y ya no se infiere.
+    result, _ = public(monkeypatch, Session(neighbors=[neighbor]), query={
+        "texto_preprocesado": "bomba refrigeracion",
+        "filtros": {"version": "V1.1", "componente": "refrigeracion"}})
     assert result["estado"] == "suficiente"
     assert {e["chunk_id"] for e in result["evidencias"]} == {"parent"}
 
@@ -304,3 +307,41 @@ def test_trace_rankings_are_explicit_opt_in(monkeypatch):
     assert result["metricas"]["rankings"]["fusion"] == ["parent"]
     ordinary, _ = public(monkeypatch)
     assert "rankings" not in ordinary["metricas"]
+
+
+def _con_top_k(top_k, parents):
+    return public(monkeypatch=_MP.current, session=Session(parents=parents),
+                  query={"texto_preprocesado": "consulta", "filtros": {}, "opciones": {"top_k": top_k}})[0]
+
+
+class _MP:
+    current = None
+
+
+@pytest.fixture
+def _mp(monkeypatch):
+    _MP.current = monkeypatch
+    return monkeypatch
+
+
+def test_componente_ambiguo_solo_fuera_de_lo_entregado_no_pide_aclaracion(_mp):
+    # Los 2 trozos entregados son del mismo ámbito; los componentes distintos quedan fuera de top_k.
+    parents = [chunk("a", componente="sistema"), chunk("b", componente="sistema"),
+               chunk("c", componente="motor"), chunk("d", componente="bateria")]
+    result = _con_top_k(2, parents)
+    assert result["estado"] == "suficiente"
+    assert [e["chunk_id"] for e in result["evidencias"]] == ["a", "b"]
+
+
+def test_componente_ambiguo_entre_lo_entregado_sigue_pidiendo_aclaracion(_mp):
+    parents = [chunk("a", componente="motor"), chunk("b", componente="bateria"),
+               chunk("c", componente="sistema")]
+    result = _con_top_k(3, parents)
+    assert result["estado"] == "ambiguo" and result["campo_ambiguo"] == "componente"
+
+
+def test_version_ambigua_fuera_de_lo_entregado_sigue_pidiendo_aclaracion(_mp):
+    # Para versiones se mira todo el pool: responder solo con V1.1 ocultaría un valor distinto en V2.0.
+    parents = [chunk("a", "V1.1"), chunk("b", "V2.0")]
+    result = _con_top_k(1, parents)
+    assert result["estado"] == "ambiguo" and result["campo_ambiguo"] == "version"
