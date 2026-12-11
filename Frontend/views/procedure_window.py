@@ -3,6 +3,7 @@
 Todo el texto del documento se muestra como texto plano, tal y como llega del Backend.
 """
 from __future__ import annotations
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -20,6 +21,8 @@ from services import procedimientos
 ELIGE = "(elige)"
 UNIDADES = ("", "l/min", "bar", "°C", "A", "V", "% PWM", "Nm", "mm")
 _MARCA = Path(icon("check.svg")).as_posix()
+# «10.7» es un decimal; «1.500» (millares), «V2.0» y «1.2.3» se dejan como están.
+_PUNTO_DECIMAL = re.compile(r"(?<![\w.])(\d+)\.(\d{1,2})(?![\d.])")
 ESTILO = """
 QDialog, QScrollArea, QScrollArea > QWidget > QWidget { background: #171b25; border: none; }
 QLabel { background: transparent; }
@@ -42,7 +45,7 @@ QHeaderView::section { background: #212836; color: #e6e8ec; border: none; paddin
 
 def medida_con_unidad(texto: str, unidad: str) -> str:
     """«11» + «l/min» -> «11 l/min». Sin número no hay medida; la unidad no se repite."""
-    texto = texto.strip()
+    texto = _PUNTO_DECIMAL.sub(r"\1,\2", texto.strip())
     if not texto or not unidad or texto.endswith(unidad):
         return texto
     return f"{texto} {unidad}"

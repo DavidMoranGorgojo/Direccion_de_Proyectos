@@ -20,6 +20,11 @@ GUION = textwrap.dedent("""
     assert pw.medida_con_unidad(" 11 l/min ", "l/min") == "11 l/min"   # no se repite
     assert pw.medida_con_unidad("", "bar") == ""                        # sin número no hay medida
     assert pw.medida_con_unidad("OK", "") == "OK"
+    assert pw.medida_con_unidad("10.7", "l/min") == "10,7 l/min"        # decimal con coma
+    assert pw.medida_con_unidad("1.35", "bar") == "1,35 bar"
+    assert pw.medida_con_unidad("10,7", "") == "10,7"
+    for sin_tocar in ("1.500", "V2.0", "1.2.3", "MIN."):                # millares, versiones, texto
+        assert pw.medida_con_unidad(sin_tocar, "") == sin_tocar, sin_tocar
     assert "l/min" in pw.UNIDADES and "bar" in pw.UNIDADES
 
     assert "QCheckBox::indicator:checked" in pw.ESTILO and "check.svg" in pw.ESTILO
