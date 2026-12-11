@@ -3,19 +3,19 @@
 """
 =============================================================================
 ARSOFT — Reto IA Automoción | Sistema ThermoDrive HTM-240
-Simulador de Backend para Pruebas Locales de Agentes (CTR-003 y CTR-006)
+Simulador de Backend para Pruebas Locales de Agentes (CTR-003, CTR-005 y CTR-007)
 =============================================================================
 Responsable: Marco Barranco (Agente 1)
 
 Servidor HTTP de pruebas autónomo y sin dependencias externas (utiliza http.server).
-Emula:
-  - POST /registros: Almacenamiento de auditoría contractual con idempotencia (CTR-003).
-  - GET /registros: Consulta de registros almacenados.
-  - POST /chats: Creación de sesiones de chat (CTR-006).
-  - POST /chats/{id}/mensajes: Registro de mensajes en la sesión.
-  - GET /chats/{id}: Consulta de historial de la conversación.
+Emula solo rutas que el Backend real expone y que usa Agentes:
+  - POST /auth/login (CTR-005).
+  - GET /consultas/mias y GET /consultas (CTR-003, lectura del registro).
+  - GET /chats/{conversacion_id} (CTR-007, mismo formato que Backend/api/app/historial.py).
   - Inyección de fallos: HTTP 503 (servidor caído), HTTP 400 (datos erróneos),
     y latencia configurable para validar resiliencia y timeouts.
+El registro y los mensajes los escribe Backend en POST /consulta; en las pruebas se
+siembran con ESTADO_GLOBAL.sembrar_registro() y ESTADO_GLOBAL.sembrar_chat().
 =============================================================================
 """
 
@@ -43,12 +43,28 @@ class EstadoSimulador:
 
     def reset(self):
         self.registros: Dict[str, Dict[str, Any]] = {}
-        self.chats: Dict[Any, Dict[str, Any]] = {}
-        self.next_chat_id = 1
+        self.chats: Dict[str, Dict[str, Any]] = {}
         self.next_msg_id = 1
         self.simular_503 = False
         self.simular_400 = False
         self.latencia_s = 0.0
+
+    def sembrar_registro(self, registro: Dict[str, Any]) -> None:
+        """Equivale a la fila que Backend escribe en aplicacion.registro_consulta."""
+        self.registros[registro["trace_id"]] = dict(registro)
+
+    def sembrar_chat(self, conversacion_id: str, mensajes: List[Dict[str, Any]],
+                     titulo: str = "Nuevo chat") -> None:
+        """Equivale a los turnos que Backend guarda en aplicacion.mensaje (role/contenido)."""
+        guardados = []
+        for m in mensajes:
+            guardados.append({"message_id": self.next_msg_id, "trace_id": m.get("trace_id", ""),
+                              "role": m["role"], "contenido": m["contenido"],
+                              "estado": m.get("estado", "respuesta"), "codigo_error": "",
+                              "fuentes": m.get("fuentes", [])})
+            self.next_msg_id += 1
+        self.chats[str(conversacion_id)] = {"conversacion_id": str(conversacion_id),
+                                            "titulo": titulo, "mensajes": guardados}
 
 
 ESTADO_GLOBAL = EstadoSimulador()
@@ -141,86 +157,6 @@ class ManejadorSimuladorBackend(BaseHTTPRequestHandler):
                 "mensaje": "Usuario o contraseña incorrectos."
             })
 
-        # ---------------------------------------------------------------------
-        # CTR-003: POST /registros
-        # ---------------------------------------------------------------------
-        if ruta == "/registros":
-            if not cuerpo or not isinstance(cuerpo, dict):
-                return self._responder_json(400, {"error": "Cuerpo JSON requerido"})
-
-            trace_id = cuerpo.get("trace_id")
-            if not trace_id:
-                return self._responder_json(400, {"error": "El campo trace_id es obligatorio según CTR-003"})
-
-            # Idempotencia: Si ya existe el trace_id, HTTP 200 sin duplicar
-            if trace_id in ESTADO_GLOBAL.registros:
-                logger.info(f"CTR-003: Registro ya existente detectado (idempotente trace_id: {trace_id}) -> HTTP 200")
-                return self._responder_json(200, {
-                    "mensaje": "Registro ya recibido previamente (idempotente)",
-                    "trace_id": trace_id
-                })
-
-            nuevo_id = len(ESTADO_GLOBAL.registros) + 1
-            registro_guardado = {
-                "id": nuevo_id,
-                "recibido_en": time.time(),
-                **cuerpo
-            }
-            ESTADO_GLOBAL.registros[trace_id] = registro_guardado
-            logger.info(f"CTR-003: Consulta registrada con éxito (id: {nuevo_id}, trace_id: {trace_id})")
-            return self._responder_json(201, {
-                "id": nuevo_id,
-                "trace_id": trace_id,
-                "mensaje": "Registro guardado correctamente"
-            })
-
-        # ---------------------------------------------------------------------
-        # CTR-006: POST /chats
-        # ---------------------------------------------------------------------
-        if ruta == "/chats":
-            titulo = (cuerpo or {}).get("titulo", "Nueva consulta técnica")
-            chat_id = ESTADO_GLOBAL.next_chat_id
-            ESTADO_GLOBAL.next_chat_id += 1
-            ESTADO_GLOBAL.chats[chat_id] = {
-                "id": chat_id,
-                "titulo": titulo,
-                "creado_en": time.time(),
-                "mensajes": []
-            }
-            logger.info(f"CTR-006: Chat creado (id: {chat_id}, titulo: '{titulo}')")
-            return self._responder_json(201, {"id": chat_id, "titulo": titulo})
-
-        # ---------------------------------------------------------------------
-        # CTR-006: POST /chats/{id}/mensajes
-        # ---------------------------------------------------------------------
-        partes = ruta.strip("/").split("/")
-        if len(partes) == 3 and partes[0] == "chats" and partes[2] == "mensajes":
-            try:
-                chat_id = int(partes[1])
-            except ValueError:
-                return self._responder_json(400, {"error": "ID de chat debe ser numérico"})
-
-            if chat_id not in ESTADO_GLOBAL.chats:
-                return self._responder_json(404, {"error": f"Chat {chat_id} no encontrado"})
-
-            if not cuerpo or not isinstance(cuerpo, dict):
-                return self._responder_json(400, {"error": "Cuerpo del mensaje requerido"})
-
-            msg_id = ESTADO_GLOBAL.next_msg_id
-            ESTADO_GLOBAL.next_msg_id += 1
-            mensaje_guardado = {
-                "id": msg_id,
-                "chat_id": chat_id,
-                "timestamp": time.time(),
-                "rol": cuerpo.get("rol", "usuario"),
-                "contenido": cuerpo.get("contenido", ""),
-                "fuentes": cuerpo.get("fuentes", []),
-                "trace_id": cuerpo.get("trace_id")
-            }
-            ESTADO_GLOBAL.chats[chat_id]["mensajes"].append(mensaje_guardado)
-            logger.info(f"CTR-006: Mensaje añadido a chat {chat_id} (id: {msg_id}, rol: {mensaje_guardado['rol']})")
-            return self._responder_json(201, mensaje_guardado)
-
         return self._responder_json(404, {"error": f"Ruta POST no encontrada: {ruta}"})
 
     def do_GET(self):
@@ -228,12 +164,14 @@ class ManejadorSimuladorBackend(BaseHTTPRequestHandler):
         ruta = parsed.path
         qs = parse_qs(parsed.query)
 
-        # ---------------------------------------------------------------------
-        # CTR-003: GET /registros y GET /consultas (mias y todas)
-        # ---------------------------------------------------------------------
-        if ruta == "/registros":
-            return self._responder_json(200, list(ESTADO_GLOBAL.registros.values()))
+        if ESTADO_GLOBAL.latencia_s > 0:
+            time.sleep(ESTADO_GLOBAL.latencia_s)
+        if ESTADO_GLOBAL.simular_503:
+            return self._responder_json(503, {"error": "Servicio temporalmente no disponible (simulado)"})
 
+        # ---------------------------------------------------------------------
+        # CTR-003: GET /consultas/mias y GET /consultas
+        # ---------------------------------------------------------------------
         if ruta == "/consultas/mias":
             lista = list(ESTADO_GLOBAL.registros.values())
             limit = int(qs.get("limit", [50])[0])
@@ -250,17 +188,14 @@ class ManejadorSimuladorBackend(BaseHTTPRequestHandler):
             return self._responder_json(200, {"consultas": lista[offset:offset+limit]})
 
         # ---------------------------------------------------------------------
-        # CTR-006 / CTR-007: GET /chats/{id}
+        # CTR-007: GET /chats/{conversacion_id}
         # ---------------------------------------------------------------------
         partes = ruta.strip("/").split("/")
         if len(partes) == 2 and partes[0] == "chats":
-            raw_id = partes[1]
-            chat_id = int(raw_id) if raw_id.isdigit() else raw_id
-
-            if chat_id not in ESTADO_GLOBAL.chats and raw_id not in ESTADO_GLOBAL.chats:
-                return self._responder_json(404, {"error": f"Chat {raw_id} no encontrado", "codigo_error": "conversacion_no_encontrada"})
-
-            chat = ESTADO_GLOBAL.chats.get(chat_id) or ESTADO_GLOBAL.chats.get(raw_id)
+            chat = ESTADO_GLOBAL.chats.get(partes[1])
+            if chat is None:
+                return self._responder_json(404, {"codigo_error": "conversacion_no_encontrada",
+                                                  "mensaje": "La conversación no existe."})
             mensajes = chat["mensajes"]
             limit = qs.get("limit")
             if limit:
@@ -271,8 +206,7 @@ class ManejadorSimuladorBackend(BaseHTTPRequestHandler):
                     pass
 
             return self._responder_json(200, {
-                "id": chat["id"],
-                "conversacion_id": str(chat["id"]),
+                "conversacion_id": chat["conversacion_id"],
                 "titulo": chat["titulo"],
                 "mensajes": mensajes
             })

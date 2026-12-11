@@ -15,6 +15,9 @@ import xml.etree.ElementTree as ET
 
 def setup_qt_harness() -> None:
     """Configura los módulos mock de PySide6 en sys.modules si no están cargados."""
+    # Una sola vez: recrear el doble dejaba a las ventanas ya importadas con las clases anteriores.
+    if getattr(sys.modules.get("PySide6.QtWidgets"), "ARSOFT_DOBLE", False):
+        return
     # Módulos a crear o sobreescribir
     pyside6 = sys.modules.get("PySide6", types.ModuleType("PySide6"))
     qt_core = types.ModuleType("PySide6.QtCore")
@@ -222,6 +225,9 @@ def setup_qt_harness() -> None:
         def setFocusPolicy(self, policy):
             pass
 
+        def setStyleSheet(self, css):
+            self._style_sheet = css
+
         def setFixedSize(self, w, h):
             pass
 
@@ -245,6 +251,9 @@ def setup_qt_harness() -> None:
 
         def show(self):
             self._visible = True
+
+        def showMaximized(self):
+            self._visible = self._maximizada = True
 
         def hide(self):
             self._visible = False
@@ -549,6 +558,12 @@ def setup_qt_harness() -> None:
         def verticalScrollBar(self):
             return self._vbar
 
+        def setWidgetResizable(self, resizable):
+            pass
+
+        def setWidget(self, widget):
+            self._add_child(widget)
+
     class QLayoutItem:
         def __init__(self, widget=None, is_stretch=False):
             self._widget = widget
@@ -665,6 +680,10 @@ def setup_qt_harness() -> None:
         def getText(cls, parent, title, label, *args):
             return "", False
 
+        @classmethod
+        def getMultiLineText(cls, parent, title, label, *args):
+            return "", False
+
     class QApplication:
         def __init__(self, argv=None):
             pass
@@ -690,6 +709,7 @@ def setup_qt_harness() -> None:
     qt_widgets.QFrame = QFrame
     qt_widgets.QSizePolicy = QSizePolicy
     qt_widgets.QMessageBox = QMessageBox
+    qt_widgets.ARSOFT_DOBLE = True
     qt_widgets.QInputDialog = QInputDialog
     qt_widgets.QApplication = QApplication
 

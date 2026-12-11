@@ -1,0 +1,20 @@
+﻿............................................................... [ 21%]
+....................................... [ 35%]
+..........................................................s................................. [ 67%]
+.ssssssssssssssssssssssssssssssss..........sssssssssssssssss....ssssssss [ 92%]
+ssssssssssssssssssssss                                                   [100%]
+============================== warnings summary ===============================
+.venv\Lib\site-packages\starlette\testclient.py:51
+  C:\Users\VICTUS\Desktop\Uni\4 CARRERA\DIRECCIÓN DE PROYECTOS\Direccion_de_Proyectos\.venv\Lib\site-packages\starlette\testclient.py:51: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = Callable[[], AbstractContextManager[anyio.abc.BlockingPortal]]
+
+Test/test_Backend/test_api_contracts.py::Links::test_gateway_reaches_existing_agent_with_exact_question
+  C:\Users\VICTUS\Desktop\Uni\4 CARRERA\DIRECCIÓN DE PROYECTOS\Direccion_de_Proyectos\.venv\Lib\site-packages\websockets\legacy\__init__.py:6: DeprecationWarning: websockets.legacy is deprecated; see https://websockets.readthedocs.io/en/stable/howto/upgrade.html for upgrade instructions
+    warnings.warn(  # deprecated in 14.0 - 2024-11-09
+
+Test/test_Backend/test_api_contracts.py::Links::test_gateway_reaches_existing_agent_with_exact_question
+  C:\Users\VICTUS\Desktop\Uni\4 CARRERA\DIRECCIÓN DE PROYECTOS\Direccion_de_Proyectos\.venv\Lib\site-packages\uvicorn\protocols\websockets\websockets_impl.py:17: DeprecationWarning: websockets.server.WebSocketServerProtocol is deprecated
+    from websockets.server import WebSocketServerProtocol
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+208 passed, 80 skipped, 3 warnings, 94 subtests passed in 24.48s

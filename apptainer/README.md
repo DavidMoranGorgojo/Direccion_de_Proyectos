@@ -20,13 +20,31 @@ ARSOFT_MANUALES_DIR=/ruta/a/los/manuales bash apptainer/start-all.sh
 
 Si no encuentra PDF, avisa y continúa con la prueba básica de login, historial e interfaz. Ollama debe estar levantado para generar respuestas; los PDF y los modelos de recuperación son necesarios para comprobar el RAG. El arranque no inventa respuestas ni corpus de prueba.
 
-La configuración inicial de Agentes usa `USE_REAL_AGENT2=0`: permite probar la aplicación sin índice RAG y usa el simulador de recuperación. Para validar el Agente 2 real, configura `USE_REAL_AGENT2=1` en `~/.config/arsoft/agentes.env` después de tener un índice activo y los modelos de recuperación disponibles; de lo contrario `/ready` devolverá `503` con `indice_no_disponible`. En instalaciones existentes, el archivo de configuración se conserva, por lo que cambiar el valor requiere editarlo y reiniciar `start-all.sh`.
+La configuración inicial de Agentes usa `USE_REAL_AGENT2=0`: permite probar la aplicación sin índice RAG y usa el simulador de recuperación (el arranque lo avisa). Para validar el Agente 2 real, configura `USE_REAL_AGENT2=1` en `~/.config/arsoft/agentes.env` después de tener un índice activo y los modelos de recuperación disponibles; de lo contrario `/ready` devolverá `503` con `indice_no_disponible`. En instalaciones existentes, el archivo de configuración se conserva, por lo que cambiar el valor requiere editarlo y volver a lanzar `start-all.sh` (detecta el cambio y reinicia Agentes).
 
 El modo básico sigue necesitando Ollama y el modelo indicado por `OLLAMA_MODEL`. En WSL, `OLLAMA_URL` debe apuntar a una dirección accesible desde Ubuntu/WSL2, por ejemplo la IP del host Windows, no necesariamente `127.0.0.1`.
 
 Las credenciales de usuario demo se crean en el entorno local (usuario1 / usuario123). Para no crearlas, configura ARSOFT_SEED_DEV_USERS=0 en local.env; las contraseñas son públicas y nunca deben usarse en producción. Los secretos del servicio se generan automáticamente en una instalación nueva; si editas los archivos de entorno, conserva el mismo ARSOFT_SERVICE_TOKEN en ambos.
 
 Para detener servicios que hayas arrancado manualmente: `bash apptainer/stop-local.sh`.
+
+### Arrancar con Legio y el Agente 2 real
+
+1. Abre el túnel al clúster **desde Ubuntu** (no desde Windows: un túnel de Windows no es accesible desde `localhost` de WSL) y déjalo abierto en otra terminal: `ssh -L 4000:localhost:4000 <usuario>@<host-del-clúster>`. Comprueba que responde con `curl -s -o /dev/null -w '%{http_code}\n' http://localhost:4000/v1/models` (cualquier código distinto de `000` indica que el túnel está activo).
+2. En `~/.config/arsoft/agentes.env` añade las variables de la "Opción B" de [.env.agentes.example](.env.agentes.example) (`LLM_PROVIDER=legio`, `LLM_BASE_URL`, y la clave en `LLM_KEY` o en `~/.config/llm-gvis/api_key`) y pon `USE_REAL_AGENT2=1`. Nunca pongas la clave en archivos del repositorio.
+3. Lanza `bash apptainer/start-all.sh`. Si Agentes ya estaban arrancados con otra configuración, el script los reinicia. Al final muestra el resultado de `/agentes/salud`: `proveedor: legio`, `llm: operativo` y `agente2: ok` indican que todo está listo; si no, el campo con error dice qué falta (`tunel_inactivo`, `sin_credenciales`, `sin_autorizacion`, `indice_no_disponible`…).
+
+Con Legio el presupuesto LLM del turno es `LLM_TIMEOUT_S` (si no se define, `OLLAMA_TIMEOUT_S`). Debe caber, con unos 60 s para la recuperación del Agente 2, dentro de `ARSOFT_AGENT_TIMEOUT_SECONDS` del Backend (210 s); el arranque avisa si no.
+
+### Backend arrancado a mano (sin start-all.sh)
+
+`start-all.sh` crea los usuarios de desarrollo; `start-local.sh` no. Si arrancas el Backend a mano en un entorno **local de desarrollo**, créalos después con:
+
+~~~bash
+apptainer exec instance://arsoft-api python -m app.usuarios_prueba --desarrollo
+~~~
+
+El script se niega a ejecutarse sin `--desarrollo`: las contraseñas son públicas y no deben existir en producción.
 
 ## Frontend e ingesta
 

@@ -22,15 +22,19 @@ num_fuentes, chunk_ids, latencia_ms, creado_en"""
 
 def registrar(conn, *, pregunta: str, estado: str, tipo: str = "consulta", usuario_id: int | None = None,
               conversacion_id: str | None = None, trace_id: str = "", codigo_error: str = "",
-              chunk_ids: list[str] | None = None, latencia_ms: float | None = None) -> None:
+              chunk_ids: list[str] | None = None, latencia_ms: float | None = None,
+              uso_llm: dict | None = None) -> None:
     chunk_ids = [str(c) for c in (chunk_ids or []) if c]
+    uso = uso_llm or {}
+    tokens = [uso.get(modelo, {}).get(sentido) for modelo in ("rapido", "potente") for sentido in ("entrada", "salida")]
     conn.execute("""
         INSERT INTO aplicacion.registro_consulta
             (trace_id, usuario_id, conversacion_id, tipo, pregunta, estado, codigo_error, num_fuentes,
-             chunk_ids, latencia_ms)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+             chunk_ids, latencia_ms, tokens_rapido_entrada, tokens_rapido_salida,
+             tokens_potente_entrada, tokens_potente_salida)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
     """, (trace_id, usuario_id, conversacion_id, tipo, pregunta, estado, codigo_error, len(chunk_ids),
-          chunk_ids, latencia_ms))
+          chunk_ids, latencia_ms, *tokens))
 
 
 def _serializar(fila: dict) -> dict:

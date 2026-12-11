@@ -10,12 +10,16 @@ from PySide6.QtWidgets import (QLabel, QListWidget, QListWidgetItem, QMainWindow
 from components.chat_message import ChatMessage
 from components.conversation_item import ConversationItem
 from models.conversation import Conversation
+from models.criticality import de_conversacion
 from models.dates import parse
 from models.message import ROLE_USER, Message
 from models.response import Response
 from paths import UI_FILE, icon, image
 from services import api
+from views import metricas_acceso
 from services.speech import MAX_AUDIO_BYTES, TranscriptionWorker
+from views.vehicle_panel import install_vehicle_panel
+from views.incidencias_chat import IncidentsFeature
 
 MAX_BUBBLE_RATIO = 0.80
 MAX_BUBBLE_PX = 780
@@ -67,6 +71,8 @@ class MainWindow(QMainWindow):
                                  '<span style="font-size:11px; color:#b7d3df;">by ARSOFT</span>')
         self.user_label.setText(f"👤 {username}")
         self.btn_logout.clicked.connect(self._logout)
+        self.vehicle_panel = install_vehicle_panel(self)
+        metricas_acceso.instalar(self)         # botón del panel, solo si es admin
 
         # iconos + modo
         self.btn_new.setIcon(QIcon(icon("plus.svg")))
@@ -93,8 +99,11 @@ class MainWindow(QMainWindow):
         self._audio_sample_rate = 0
         self._audio_capture_error = ""
         self._sounddevice = None
+        self._ondas = None                      # barras de volumen; se crean al grabar
+        self._audio_level = 0.0
         self._rating_workers: list[api.RatingWorker] = []
         self._history_action_worker: api.HistoryActionWorker | None = None
+        self.incidencias = IncidentsFeature(self)   # escalado e histórico
 
         # --- señales ---
         self.btn_new.clicked.connect(self.new_chat)
@@ -344,27 +353,36 @@ class MainWindow(QMainWindow):
             self._empty = None
 
     def _add_bubble(self, m: Message) -> ChatMessage:
-        row = ChatMessage(m)
+        row = ChatMessage(m, criticidad=de_conversacion(self.current.messages, m))
         if row.btn_up is not None:                # respuesta valorable (estado "respuesta" con trace_id)
             row.rating_requested.connect(lambda util, r=row, msg=m: self._rate(r, msg, util))
+        self.incidencias.decorate(row, m)
         self._insert_row(row)
         return row
 
     # ----------------------------------------------------------- valoración
     def _rate(self, row: ChatMessage, msg: Message, util: bool) -> None:
         """POST /valoracion. Se marca el botón al momento; si falla, se vuelve al valor anterior."""
-        if msg.rating is util or not msg.trace_id:
+        if msg.rating is not None or not msg.trace_id:   # un voto no se cambia
             row.set_rating(msg.rating)            # el botón es marcable: se deja como estaba
             return
         previous = msg.rating
+        motivo = "" if util else self._ask_reason()
         row.clear_rating_error()
         row.set_rating(util)
         row.set_rating_enabled(False)
-        worker = api.RatingWorker(msg.trace_id, util)
+        worker = api.RatingWorker(msg.trace_id, util, motivo)
         worker.done.connect(lambda res, r=row, m=msg, p=previous, w=worker:
                             self._on_rating(r, m, p, w, res))
         self._rating_workers.append(worker)
         worker.start()
+
+    def _ask_reason(self) -> str:
+        """Motivo opcional de un 👎. El voto cuenta aunque se cierre el cuadro sin escribir nada."""
+        texto, aceptado = QInputDialog.getMultiLineText(
+            self, "Valoración", "¿Qué ha fallado en la respuesta? (opcional)\n"
+                                "Tu valoración se envía aunque no escribas nada.")
+        return texto.strip()[:1000] if aceptado else ""
 
     def _on_rating(self, row: ChatMessage, msg: Message, previous: bool | None,
                    worker: api.RatingWorker, res: api.RatingResult) -> None:
@@ -464,6 +482,21 @@ class MainWindow(QMainWindow):
         self.btn_mic.setText("■")
         self.btn_mic.setToolTip("Detener y transcribir")
         self.btn_send.setEnabled(False)
+        self._ondas_empezar()
+
+    def _ondas_empezar(self) -> None:
+        """Mientras se graba, las barras ocupan el sitio del texto."""
+        try:
+            from components.ondas import OndasVoz
+            caja = self.prompt.parentWidget().layout()
+            if self._ondas is None:
+                self._ondas = OndasVoz(lambda: self._audio_level)
+                caja.insertWidget(caja.indexOf(self.prompt), self._ondas, 1)
+        except (ImportError, AttributeError):   # sin barras se graba igual
+            return
+        self._audio_level = 0.0
+        self.prompt.hide()
+        self._ondas.empezar()
 
     def _on_audio_chunk(self, data, _frames, _time_info, _status) -> None:
         # Un aviso puntual de PortAudio (p. ej. overflow) no invalida lo grabado: solo el límite de tamaño.
@@ -475,6 +508,9 @@ class MainWindow(QMainWindow):
             return
         self._audio_chunks.append(chunk)
         self._audio_bytes += len(chunk)
+        if self._ondas is not None:             # lo lee el hilo de la interfaz
+            from components.ondas import nivel_audio
+            self._audio_level = nivel_audio(chunk)
 
     def _stop_recording(self) -> None:
         stream, self._audio_stream = self._audio_stream, None
@@ -514,6 +550,9 @@ class MainWindow(QMainWindow):
         worker.start()
 
     def _reset_microphone_button(self) -> None:
+        if self._ondas is not None:
+            self._ondas.parar()
+            self.prompt.show()
         self.btn_mic.setText("🎙")
         self.btn_mic.setToolTip("Grabar consulta de voz")
 
@@ -619,4 +658,5 @@ class MainWindow(QMainWindow):
                   self._speech_worker, *self._rating_workers):
             if w is not None:
                 w.wait(35000 if w is self._speech_worker else 3000)
+        self.incidencias.close()
         super().closeEvent(e)

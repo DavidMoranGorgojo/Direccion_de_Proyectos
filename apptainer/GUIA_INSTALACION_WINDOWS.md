@@ -86,6 +86,20 @@ Debe aparecer la ventana gráfica del Frontend. El modo demo simula las respuest
 
 Para cerrarla, cierra la ventana o vuelve a la terminal y pulsa `Ctrl+C`.
 
+## Si los scripts fallan con `\r`, `$'\r': command not found` o `unexpected end of file`
+
+El repositorio se clonó o editó desde Windows y los scripts tienen finales de línea CRLF. `start-all.sh` y `start-local.sh` lo detectan y se paran con un mensaje. Arréglalo desde la raíz del repositorio en Ubuntu:
+
+```bash
+sed -i 's/\r$//' apptainer/*.sh
+```
+
+Para evitarlo, clona el repositorio desde Ubuntu, o en Windows ejecuta `git config core.autocrlf input` antes de clonar. El archivo `.gitattributes` ya fuerza LF en `*.sh` para las copias nuevas.
+
+## Si usas el clúster Legio
+
+Abre el túnel SSH **desde la terminal de Ubuntu**, no desde PowerShell: un túnel abierto en Windows no es accesible como `localhost:4000` dentro de WSL. Los pasos completos están en [README.md](README.md#arrancar-con-legio-y-el-agente-2-real). No hace falta cambiar la configuración de red de WSL.
+
 ## Si no aparece la ventana
 
 Comprueba que Windows tiene WSL actualizado. En PowerShell ejecuta `wsl --update`, reinicia Ubuntu y vuelve a lanzar el paso 5. El comando `echo $DISPLAY` dentro de Ubuntu debe mostrar una dirección.

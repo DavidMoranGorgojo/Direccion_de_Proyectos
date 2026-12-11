@@ -9,9 +9,13 @@ From: pytorch/pytorch@sha256:c8268a92a69bd500f8be0e665b2630ee006dadaf7bfbc242491
     Agents/__init__.py /opt/arsoft/Agents/__init__.py
     Agents/requirements.txt /opt/arsoft/Agents/requirements.txt
     Agents/service.py /opt/arsoft/Agents/service.py
-    Agents/Agent_2 /opt/arsoft/Agents/Agent_2
+    Agents/Agent_2/requirements.txt /opt/arsoft/Agents/Agent_2/requirements.txt
+    Agents/Agent_2/src /opt/arsoft/Agents/Agent_2/src
+    Agents/Agent_2/fixtures /opt/arsoft/Agents/Agent_2/fixtures
     Agents/agente1/__init__.py /opt/arsoft/Agents/agente1/__init__.py
     Agents/agente1/core.py /opt/arsoft/Agents/agente1/core.py
+    Agents/agente1/cliente_cluster.py /opt/arsoft/Agents/agente1/cliente_cluster.py
+    Agents/agente1/cliente_backend.py /opt/arsoft/Agents/agente1/cliente_backend.py
     shared/arsoft_http.py /opt/arsoft/arsoft_http.py
 
 %post
@@ -24,12 +28,20 @@ From: pytorch/pytorch@sha256:c8268a92a69bd500f8be0e665b2630ee006dadaf7bfbc242491
     # La imagen base trae torchvision/torchaudio compilados para su torch. Al actualizar
     # torch quedan incompatibles y rompen la importación de transformers. No se usan.
     python -m pip uninstall -y torchvision torchaudio
+    # La ninja que trae la imagen base es incompatible con la construcción de dependencias.
+    python -m pip install --no-cache-dir --upgrade --only-binary=:all: ninja
+
+    # Sin cachés de bytecode copiadas desde la máquina de construcción.
+    find /opt/arsoft -name __pycache__ -type d -prune -exec rm -rf {} +
 
 %environment
     export PYTHONUNBUFFERED=1
     export PYTHONPATH=/opt/arsoft
     export HF_HOME=/models/huggingface
     export ARSOFT_AUDIT_PATH=/models/state/agente1_registros.jsonl
+    # Sin umbral en el reranker: puntúa muy bajo fichas exactas (un código HTM, 0,097) y el
+    # redactor ya se abstiene si ningún fragmento contesta. Medido con CJ-02 (10-12-2026).
+    export AGENT2_RERANK_THRESHOLD="${AGENT2_RERANK_THRESHOLD:-0.0}"
 
 %runscript
     cd /opt/arsoft
@@ -57,5 +69,22 @@ From: pytorch/pytorch@sha256:c8268a92a69bd500f8be0e665b2630ee006dadaf7bfbc242491
     exec python -m uvicorn Agents.service:app --host 127.0.0.1 --port 8001
 
 %test
-    python -c 'import Agents.service'
+    cd /opt/arsoft
+    python - <<'PY'
+import Agents.service as service
+from Agents.agente1 import core
+from Agents.agente1.cliente_backend import ClienteBackendAgentes
+from Agents.agente1.cliente_cluster import ClienteClusterLegio, comprobar_disponibilidad_legio
+from Agents.Agent_2.src.services.pipeline import recuperar_evidencias
+from Agents.Agent_2.src.services.runtime import check_readiness
+
+assert core.ClienteClusterLegio is not None, "core no encuentra cliente_cluster"
+assert service.recuperar_evidencias is not None, "service no encuentra el pipeline del Agente 2"
+assert service.comprobar_disponibilidad_legio is not None, "service no encuentra la salud de Legio"
+PY
     python -c 'from FlagEmbedding import BGEM3FlagModel, FlagReranker'
+    # La imagen no debe llevar secretos ni auditorías locales.
+    if find /opt/arsoft \( -name '.env' -o -name '*.env' -o -name '.env.*' -o -name '*.jsonl' -o -name 'api_key' \) | grep -q .; then
+        echo 'La imagen contiene ficheros de entorno, claves o auditorías locales.' >&2
+        exit 1
+    fi

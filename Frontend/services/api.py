@@ -13,7 +13,7 @@ Contratos que implementa este módulo:
            consultas; el resto (5xx, JSON no válido) se muestra como error genérico.
   CTR-006  Historial:  GET /chats?limit&offset (paginado); PATCH /chats/{id} {"titulo"}; DELETE /chats/{id}
            Cada usuario solo puede operar sobre sus propias conversaciones.
-  CTR-001  Valoración: POST /valoracion {"trace_id", "util"} -> 200 {"trace_id", "util"}
+  CTR-001  Valoración: POST /valoracion {"trace_id", "util", "motivo"?} -> 200 {"trace_id", "util"}
            Errores: 401/403 sesión caducada, 404 respuesta no encontrada, 422 entrada inválida,
            429 demasiadas valoraciones, 500/503 error del servicio.
   CTR-005  Login: ver services/auth.py
@@ -236,14 +236,15 @@ class HistoryActionResult:
     session_expired: bool = False
 
 
-def send_rating(trace_id: str, util: bool) -> RatingResult:
-    """POST /valoracion {"trace_id", "util"}. El Backend solo admite respuestas con estado "respuesta"
-    del propio usuario; valorar de nuevo la misma respuesta cambia la valoración."""
+def send_rating(trace_id: str, util: bool, motivo: str = "") -> RatingResult:
+    """POST /valoracion {"trace_id", "util", "motivo"?}. El Backend solo admite respuestas con estado
+    "respuesta" del propio usuario. El motivo es opcional y solo tiene sentido en un voto negativo."""
     def fail(msg: str, expired: bool = False) -> RatingResult:
         return RatingResult(False, trace_id, util, msg, expired)
 
     try:
-        status, data = call("POST", VALORACION_PATH, {"trace_id": trace_id, "util": util})
+        status, data = call("POST", VALORACION_PATH,
+                            {"trace_id": trace_id, "util": util, **({"motivo": motivo} if motivo else {})})
     except ConfigError as e:
         return fail(str(e))
     except ConnectionFailed:
@@ -263,9 +264,9 @@ class RatingWorker(QThread):
     """Envía la valoración fuera del hilo de la interfaz."""
     done = Signal(object)  # RatingResult
 
-    def __init__(self, trace_id: str, util: bool):
+    def __init__(self, trace_id: str, util: bool, motivo: str = ""):
         super().__init__()
-        self._args = (trace_id, util)
+        self._args = (trace_id, util, motivo)
 
     def run(self) -> None:
         self.done.emit(send_rating(*self._args))

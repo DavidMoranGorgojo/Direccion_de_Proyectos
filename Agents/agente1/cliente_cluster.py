@@ -41,6 +41,7 @@ import logging
 import os
 import re
 import socket
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -79,28 +80,153 @@ NOMBRES_CONCRETOS_PROHIBIDOS = frozenset({
 # =============================================================================
 
 class ClusterLLMError(Exception):
-    """Excepción base para fallos relacionados con la conexión al clúster Legio."""
-    pass
+    """Excepción base para fallos relacionados con la conexión al clúster Legio.
+
+    ``tipo`` identifica el fallo para el diagnóstico interno y ``transitorio`` indica si
+    un único reintento acotado puede tener sentido (nunca para credenciales o rutas).
+    """
+    tipo = "desconocido"
+    transitorio = False
 
 
 class TunelClusterError(ClusterLLMError):
     """El túnel SSH a localhost:4000 no está disponible o la conexión fue rechazada."""
-    pass
+    tipo = "tunel"
 
 
 class AutenticacionClusterError(ClusterLLMError):
     """Error de autenticación con el servicio LLM del clúster (HTTP 401 o 403)."""
-    pass
+    tipo = "autenticacion"
 
 
 class TimeoutClusterError(ClusterLLMError):
     """La llamada al clúster ha excedido el tiempo límite configurado."""
-    pass
+    tipo = "timeout"
 
 
 class ModeloNoValidoError(ClusterLLMError):
     """Se solicitó un rol o nombre de modelo no permitido (ej. 'texto' o nombres fijos)."""
-    pass
+    tipo = "modelo_invalido"
+
+
+class ServicioNoDisponibleClusterError(ClusterLLMError):
+    """El proveedor respondió HTTP 429 o 5xx: indisponibilidad temporal del modelo."""
+    tipo = "no_disponible"
+    transitorio = True
+
+    def __init__(self, mensaje: str, codigo_http: Optional[int] = None):
+        super().__init__(mensaje)
+        self.codigo_http = codigo_http
+
+
+class ErrorHTTPClusterError(ClusterLLMError):
+    """El proveedor respondió con un HTTP de error no recuperable (400, 404, 422...)."""
+    tipo = "http"
+
+    def __init__(self, mensaje: str, codigo_http: Optional[int] = None):
+        super().__init__(mensaje)
+        self.codigo_http = codigo_http
+
+
+class FormatoRespuestaClusterError(ClusterLLMError):
+    """La respuesta no tiene la forma de chat/completions (sin choices, JSON no válido...)."""
+    tipo = "formato"
+
+
+class RespuestaVaciaClusterError(ClusterLLMError):
+    """El modelo respondió sin texto utilizable en ``content``.
+
+    Ocurre, por ejemplo, cuando un modelo con razonamiento consume el presupuesto de
+    tokens en el campo de razonamiento y deja ``content`` vacío.
+    """
+    tipo = "vacia"
+    transitorio = True
+
+    def __init__(self, mensaje: str, finish_reason: Optional[str] = None,
+                 con_razonamiento: bool = False, uso: Optional[Dict[str, Any]] = None):
+        super().__init__(mensaje)
+        self.finish_reason = finish_reason
+        self.con_razonamiento = con_razonamiento
+        self.uso = uso or {}
+
+
+class RespuestaTruncadaClusterError(ClusterLLMError):
+    """El modelo agotó ``max_tokens`` (finish_reason = length) antes de terminar."""
+    tipo = "truncada"
+    transitorio = True
+
+    def __init__(self, mensaje: str, parcial: str = "", con_razonamiento: bool = False,
+                 uso: Optional[Dict[str, Any]] = None):
+        super().__init__(mensaje)
+        self.parcial = parcial
+        self.con_razonamiento = con_razonamiento
+        self.uso = uso or {}
+
+
+def _texto_de_contenido(contenido: Any) -> str:
+    """``content`` puede ser texto o una lista de partes ``{"type": "text", "text": ...}``."""
+    if isinstance(contenido, str):
+        return contenido
+    if isinstance(contenido, list):
+        partes = []
+        for parte in contenido:
+            if isinstance(parte, dict) and isinstance(parte.get("text"), str):
+                partes.append(parte["text"])
+            elif isinstance(parte, str):
+                partes.append(parte)
+        return "".join(partes)
+    return ""
+
+
+def interpretar_respuesta_chat(datos: Any) -> str:
+    """Extrae el texto de una respuesta chat/completions o lanza el error que corresponda.
+
+    Es el único punto de interpretación para el SDK y para el cliente HTTP nativo, de modo
+    que los dos transportes se comportan igual ante ``content`` vacío, razonamiento,
+    ``finish_reason`` y formatos inesperados.
+    """
+    if not isinstance(datos, dict):
+        raise FormatoRespuestaClusterError("La respuesta del clúster no es un objeto JSON.")
+    choices = datos.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        raise FormatoRespuestaClusterError("La respuesta del clúster no contiene 'choices'.")
+    eleccion = choices[0]
+    mensaje = eleccion.get("message")
+    if not isinstance(mensaje, dict):
+        raise FormatoRespuestaClusterError("La respuesta del clúster no contiene 'message'.")
+    texto = _texto_de_contenido(mensaje.get("content")).strip()
+    finish = eleccion.get("finish_reason")
+    razonamiento = any(isinstance(mensaje.get(c), str) and mensaje[c].strip()
+                       for c in ("reasoning_content", "reasoning"))
+    uso = datos.get("usage") if isinstance(datos.get("usage"), dict) else {}
+    if finish == "length":
+        raise RespuestaTruncadaClusterError(
+            "El modelo agotó el límite de tokens antes de terminar la respuesta"
+            + (" (el razonamiento consumió el presupuesto)." if razonamiento else "."),
+            parcial=texto, con_razonamiento=razonamiento, uso=uso)
+    if not texto:
+        raise RespuestaVaciaClusterError(
+            "El modelo respondió sin contenido"
+            + (" (solo devolvió razonamiento)." if razonamiento else "."),
+            finish_reason=finish if isinstance(finish, str) else None,
+            con_razonamiento=razonamiento, uso=uso)
+    return texto
+
+
+def _error_por_codigo_http(codigo: Optional[int], url: str) -> ClusterLLMError:
+    """Traduce un código HTTP del proveedor a la excepción tipada correspondiente."""
+    if codigo in (401, 403):
+        return AutenticacionClusterError(
+            f"Fallo de autenticación con el clúster Legio (HTTP {codigo}). "
+            "Verifica la clave en LLM_KEY o en ~/.config/llm-gvis/api_key.")
+    if codigo == 404:
+        return ErrorHTTPClusterError(
+            f"Endpoint no encontrado (HTTP 404 en {url}). "
+            "Verifica que el servicio esté escuchando en /v1/chat/completions.", codigo)
+    if codigo == 429 or (isinstance(codigo, int) and codigo >= 500):
+        return ServicioNoDisponibleClusterError(
+            f"El modelo del clúster no está disponible temporalmente (HTTP {codigo}).", codigo)
+    return ErrorHTTPClusterError(f"El clúster Legio respondió HTTP {codigo}.", codigo)
 
 
 # =============================================================================
@@ -164,6 +290,16 @@ def verificar_puerto_abierto(host: str = "127.0.0.1", puerto: int = 4000, timeou
 # CLIENTE LLM CLÚSTER LEGIO
 # =============================================================================
 
+# Los modelos de Legio razonan antes de contestar y ese razonamiento cuenta dentro de max_tokens:
+# con el ajuste por defecto «potente» agotaba los 512 tokens sin escribir nada. Medido en el
+# clúster (10-12-2026): «rapido» no admite desactivarlo (formato Harmony) pero sí reducirlo;
+# «potente» sin razonamiento pasa de 8,7 s sin respuesta a 0,7 s con respuesta.
+AJUSTES_POR_ROL = {
+    ROL_RAPIDO: {"reasoning_effort": "low"},
+    ROL_POTENTE: {"chat_template_kwargs": {"enable_thinking": False}},
+}
+
+
 class ClienteClusterLegio:
     """
     Cliente modular y resiliente para el servicio de LLMs del clúster Legio (GVIS).
@@ -195,6 +331,10 @@ class ClienteClusterLegio:
         # Mapeo de roles a nombres solicitados (por defecto 'rapido' y 'potente')
         self.modelo_rapido = (modelo_rapido or os.environ.get("LLM_ROL_RAPIDO") or ROL_RAPIDO).strip()
         self.modelo_potente = (modelo_potente or os.environ.get("LLM_ROL_POTENTE") or ROL_POTENTE).strip()
+
+        # Tokens gastados por modelo desde el último reiniciar_uso(): la consulta que se está atendiendo.
+        self._uso: Dict[str, Dict[str, int]] = {}
+        self._candado_uso = threading.Lock()
 
         # Resolución segura de clave privada
         self._api_key = api_key or resolver_api_key()
@@ -279,7 +419,12 @@ class ClienteClusterLegio:
             timeout_s: tiempo límite para esta petición concreta
 
         Returns:
-            Texto devuelto por el modelo, o None si hubo error controlado.
+            Texto no vacío devuelto por el modelo.
+
+        Raises:
+            ClusterLLMError o una subclase con ``tipo`` (tunel, autenticacion, timeout,
+            no_disponible, http, formato, vacia, truncada, modelo_invalido). No reintenta:
+            la política de reintentos acotados la decide el Agente 1.
         """
         if not self._api_key:
             raise AutenticacionClusterError(
@@ -293,12 +438,18 @@ class ClienteClusterLegio:
         tokens_efectivos = self.max_tokens if max_tokens is None else int(max_tokens)
         timeout_efectivo = self.timeout_s if timeout_s is None else float(timeout_s)
 
+        if tokens_efectivos < 1 or tokens_efectivos > DEFAULT_MAX_TOKENS:
+            # 512 es el máximo autorizado para el clúster: no se supera aunque se pida.
+            tokens_efectivos = min(max(tokens_efectivos, 1), DEFAULT_MAX_TOKENS)
+
         t_inicio = time.monotonic()
 
-        # Intento 1: SDK de OpenAI si está operativo
+        # Un único transporte por llamada: el SDK si está operativo y, si no, HTTP nativo.
+        # Antes, una respuesta vacía del SDK provocaba una segunda petición HTTP idéntica,
+        # que duplicaba el tiempo y la carga de la GPU y volvía a fallar igual.
         if self._sdk_client:
+            logger.debug("Invocando clúster Legio vía OpenAI SDK [rol: %s, modelo: %s]", rol, modelo_efectivo)
             try:
-                logger.debug("Invocando clúster Legio vía OpenAI SDK [rol: %s, modelo: %s]", rol, modelo_efectivo)
                 resp = self._sdk_client.chat.completions.create(
                     model=modelo_efectivo,
                     messages=mensajes,
@@ -306,16 +457,14 @@ class ClienteClusterLegio:
                     max_tokens=tokens_efectivos,
                     stream=False,
                     timeout=timeout_efectivo,
+                    extra_body=AJUSTES_POR_ROL.get(rol, {}),
                 )
-                contenido = resp.choices[0].message.content
-                if isinstance(contenido, str) and contenido.strip():
-                    duracion_ms = (time.monotonic() - t_inicio) * 1000
-                    logger.info("Respuesta clúster [rol: %s, latencia: %.1f ms]", rol, duracion_ms)
-                    return contenido.strip()
             except Exception as exc:
-                self._gestionar_excepcion_red(exc, host_puerto="localhost:4000")
+                raise self._traducir_excepcion(exc) from exc
+            datos = resp.model_dump() if hasattr(resp, "model_dump") else resp
+            texto = self._interpretar(datos, rol, t_inicio, "SDK")
+            return texto
 
-        # Intento 2: Fallback directo HTTP nativo (urllib)
         return self._consultar_http_nativo(
             mensajes=mensajes,
             modelo=modelo_efectivo,
@@ -325,6 +474,48 @@ class ClienteClusterLegio:
             rol=rol,
             t_inicio=t_inicio,
         )
+
+    def reiniciar_uso(self) -> None:
+        with self._candado_uso:
+            self._uso = {}
+
+    def uso(self) -> Optional[Dict[str, Dict[str, int]]]:
+        """Tokens de entrada y salida por modelo desde el último reiniciar_uso(), o None si el clúster
+        no informó de ninguno (no se inventa un cero)."""
+        with self._candado_uso:
+            if not self._uso:
+                return None
+            return {rol: dict(self._uso.get(rol, {"entrada": 0, "salida": 0})) for rol in (ROL_RAPIDO, ROL_POTENTE)}
+
+    def _anotar_uso(self, rol: str, datos: Any) -> None:
+        """Suma el ``usage`` de una respuesta, también si no sirve (truncada, vacía): los tokens se gastaron."""
+        uso = datos.get("usage") if isinstance(datos, dict) else None
+        if rol not in (ROL_RAPIDO, ROL_POTENTE) or not isinstance(uso, dict) or not uso:
+            return
+
+        def cuenta(clave: str) -> int:
+            valor = uso.get(clave)
+            return valor if isinstance(valor, int) and not isinstance(valor, bool) and valor >= 0 else 0
+
+        with self._candado_uso:
+            acumulado = self._uso.setdefault(rol, {"entrada": 0, "salida": 0})
+            acumulado["entrada"] += cuenta("prompt_tokens")
+            acumulado["salida"] += cuenta("completion_tokens")
+
+    def _interpretar(self, datos: Any, rol: str, t_inicio: float, via: str) -> str:
+        self._anotar_uso(rol, datos)
+        duracion_ms = (time.monotonic() - t_inicio) * 1000
+        try:
+            texto = interpretar_respuesta_chat(datos)
+        except (RespuestaVaciaClusterError, RespuestaTruncadaClusterError) as err:
+            uso = getattr(err, "uso", {}) or {}
+            logger.warning(
+                "Respuesta clúster %s inutilizable [rol: %s, tipo: %s, latencia: %.1f ms, "
+                "razonamiento: %s, tokens: %s].", via, rol, err.tipo, duracion_ms,
+                getattr(err, "con_razonamiento", False), uso.get("completion_tokens"))
+            raise
+        logger.info("Respuesta clúster %s [rol: %s, latencia: %.1f ms]", via, rol, duracion_ms)
+        return texto
 
     def _consultar_http_nativo(
         self,
@@ -344,6 +535,7 @@ class ClienteClusterLegio:
             "temperature": temperature,
             "max_tokens": max_tokens,
             "stream": False,
+            **AJUSTES_POR_ROL.get(rol, {}),
         }
         data_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
@@ -358,61 +550,60 @@ class ClienteClusterLegio:
         try:
             with urllib.request.urlopen(req, timeout=timeout_s) as resp:
                 raw_body = resp.read().decode("utf-8")
-                datos = json.loads(raw_body)
-                choices = datos.get("choices", [])
-                if choices and "message" in choices[0]:
-                    texto = choices[0]["message"].get("content", "")
-                    duracion_ms = (time.monotonic() - t_inicio) * 1000
-                    logger.info("Respuesta clúster HTTP nativo [rol: %s, latencia: %.1f ms]", rol, duracion_ms)
-                    return texto.strip() if isinstance(texto, str) else None
         except urllib.error.HTTPError as http_err:
-            if http_err.code in (401, 403):
-                raise AutenticacionClusterError(
-                    f"Fallo de autenticación con el clúster Legio (HTTP {http_err.code}). "
-                    "Verifica la clave en LLM_KEY o en ~/.config/llm-gvis/api_key."
-                ) from http_err
-            elif http_err.code == 404:
-                raise ClusterLLMError(
-                    f"Endpoint no encontrado (HTTP 404 en {url}). "
-                    "Verifica que el servicio esté escuchando en /v1/chat/completions."
-                ) from http_err
-            else:
-                logger.error("HTTP error del clúster Legio (código %s).", http_err.code)
-                return None
-        except (urllib.error.URLError, ConnectionRefusedError, socket.timeout, TimeoutError) as net_err:
-            self._gestionar_excepcion_red(net_err, host_puerto="localhost:4000")
+            raise _error_por_codigo_http(http_err.code, url) from http_err
+        except Exception as net_err:
+            raise self._traducir_excepcion(net_err) from net_err
 
-        return None
+        try:
+            datos = json.loads(raw_body)
+        except (ValueError, TypeError) as err:
+            raise FormatoRespuestaClusterError("El clúster devolvió un cuerpo que no es JSON.") from err
+        return self._interpretar(datos, rol, t_inicio, "HTTP nativo")
 
-    def _gestionar_excepcion_red(self, exc: Exception, host_puerto: str = "localhost:4000"):
-        """Traduce errores crudos de socket o biblioteca a excepciones legibles del sistema."""
+    def _traducir_excepcion(self, exc: Exception, host_puerto: str = "localhost:4000") -> ClusterLLMError:
+        """Traduce errores del SDK, de socket o de urllib a excepciones tipadas del clúster.
+
+        Usa el código HTTP o la clase del error cuando existen y solo recurre al texto del
+        mensaje como último recurso.
+        """
+        if isinstance(exc, ClusterLLMError):
+            return exc
+        nombre = type(exc).__name__
         msg = str(exc)
-        # Conexión rechazada (túnel cerrado)
-        if isinstance(exc, (ConnectionRefusedError, urllib.error.URLError)) and (
-            "10061" in msg or "refused" in msg.lower() or "connection closed" in msg.lower()
+        bajo = msg.lower()
+
+        codigo = getattr(exc, "status_code", None)
+        if codigo is None and getattr(exc, "response", None) is not None:
+            codigo = getattr(exc.response, "status_code", None)
+        if isinstance(codigo, int):
+            return _error_por_codigo_http(codigo, f"{self.base_url}/chat/completions")
+
+        if (isinstance(exc, (socket.timeout, TimeoutError)) or "Timeout" in nombre
+                or "timed out" in bajo):
+            return TimeoutClusterError(
+                f"La llamada al clúster excedió el tiempo límite ({self.timeout_s} s). "
+                "Las GPUs pueden estar bajo alta demanda o procesando un contexto largo.")
+
+        if (isinstance(exc, (ConnectionRefusedError, urllib.error.URLError)) or "Connection" in nombre) and (
+            "10061" in msg or "refused" in bajo or "connection closed" in bajo or "Connection" in nombre
         ):
-            raise TunelClusterError(
+            return TunelClusterError(
                 f"No se pudo conectar a {self.base_url}. El túnel SSH a Legio no está activo en {host_puerto}.\n"
                 "Para activarlo, ejecuta en una terminal:\n"
                 "  ssh -L 4000:localhost:4000 juan.pinos@193.146.98.97\n"
-                "(Asegúrate de tener activa la VPN de la ULE si estás fuera del campus universitario)."
-            ) from exc
+                "(Asegúrate de tener activa la VPN de la ULE si estás fuera del campus universitario).")
 
-        # Timeout de red
-        if isinstance(exc, (socket.timeout, TimeoutError)) or "timed out" in msg.lower():
-            raise TimeoutClusterError(
-                f"La llamada al clúster excedió el tiempo límite ({self.timeout_s} s). "
-                "Las GPUs pueden estar bajo alta demanda o procesando un contexto largo."
-            ) from exc
+        if "Authentication" in nombre or "PermissionDenied" in nombre or "unauthorized" in bajo:
+            return AutenticacionClusterError(
+                "Fallo de autenticación con el clúster Legio (401/403). Comprueba la validez de tu API key.")
 
-        # Error 401 / 403
-        if "401" in msg or "403" in msg or "authentication" in msg.lower() or "unauthorized" in msg.lower():
-            raise AutenticacionClusterError(
-                "Fallo de autenticación con el clúster Legio (401/403). "
-                "Comprueba la validez de tu API key."
-            ) from exc
+        logger.warning("Fallo durante la comunicación con el clúster Legio (%s).", nombre)
+        return ClusterLLMError(f"Fallo de comunicación con el clúster Legio ({nombre}).")
 
-        logger.warning("Fallo durante la comunicación con el clúster Legio (%s).", type(exc).__name__)
+    def _gestionar_excepcion_red(self, exc: Exception, host_puerto: str = "localhost:4000"):
+        """Compatibilidad: lanza la excepción tipada que corresponde a ``exc``."""
+        raise self._traducir_excepcion(exc, host_puerto) from exc
 
     def comprobar_estado(self) -> Dict[str, Any]:
         """
@@ -474,6 +665,14 @@ class ClienteClusterLegio:
             else:
                 resultado["estado"] = "sin_respuesta"
                 resultado["mensaje"] = "El endpoint respondió pero no devolvió contenido."
+        except RespuestaTruncadaClusterError:
+            # El modelo respondió; con 10 tokens es normal que no termine.
+            resultado["latencia_ms"] = round((time.monotonic() - t0) * 1000, 1)
+            resultado["estado"] = "operativo"
+            resultado["mensaje"] = f"El clúster Legio responde ({resultado['latencia_ms']} ms)."
+        except RespuestaVaciaClusterError:
+            resultado["estado"] = "sin_respuesta"
+            resultado["mensaje"] = "El endpoint respondió pero no devolvió contenido."
         except TunelClusterError as err:
             resultado["estado"] = "tunel_inactivo"
             resultado["mensaje"] = str(err)
@@ -485,3 +684,58 @@ class ClienteClusterLegio:
             resultado["mensaje"] = f"Error al contactar con el clúster: {type(err).__name__}"
 
         return resultado
+
+
+# =============================================================================
+# SELECCIÓN DE PROVEEDOR Y DISPONIBILIDAD SIN INFERENCIA
+# =============================================================================
+
+def cluster_solicitado(base_url: Optional[str] = None) -> bool:
+    """True si la configuración pide el clúster Legio (misma regla que usa Agente1)."""
+    return (
+        os.environ.get("LLM_PROVIDER", "").lower() in ("cluster", "legio")
+        or "4000" in str(base_url or "")
+        or os.environ.get("LLM_BASE_URL", "").startswith("http://localhost:4000")
+    )
+
+
+def comprobar_disponibilidad_legio(base_url: Optional[str] = None, api_key: Optional[str] = None,
+                                   roles: Optional[List[str]] = None,
+                                   timeout_s: float = 2.0) -> Dict[str, Any]:
+    """Disponibilidad del clúster sin generar texto: clave, túnel y GET {base_url}/models.
+
+    Devuelve {"ok": bool, "estado": str}. Nunca incluye la clave en el resultado ni en logs.
+      - sin_credenciales / tunel_inactivo / sin_autorizacion / modelo_no_encontrado /
+        no_disponible  -> ok False
+      - operativo (los roles aparecen en /models) o alcanzable (el servidor responde pero no
+        publica /models: 404/405) -> ok True
+    """
+    base = (base_url or os.environ.get("LLM_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
+    clave = api_key or resolver_api_key()
+    if not clave:
+        return {"ok": False, "estado": "sin_credenciales"}
+
+    match = re.search(r"://([^:/]+):?(\d+)?", base)
+    host = match.group(1) if match else "127.0.0.1"
+    puerto = int(match.group(2)) if match and match.group(2) else (443 if base.startswith("https") else 80)
+    if host in ("localhost", "127.0.0.1") and not verificar_puerto_abierto("127.0.0.1", puerto, timeout_s):
+        return {"ok": False, "estado": "tunel_inactivo"}
+
+    peticion = urllib.request.Request(f"{base}/models", headers={"Authorization": f"Bearer {clave}"})
+    try:
+        with urllib.request.urlopen(peticion, timeout=timeout_s) as respuesta:
+            cuerpo = json.loads(respuesta.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        if err.code in (401, 403):
+            return {"ok": False, "estado": "sin_autorizacion"}
+        if err.code in (404, 405):
+            return {"ok": True, "estado": "alcanzable"}
+        return {"ok": False, "estado": "no_disponible"}
+    except (urllib.error.URLError, OSError, ValueError):
+        return {"ok": False, "estado": "no_disponible"}
+
+    ids = {m.get("id") for m in cuerpo.get("data", []) if isinstance(m, dict)} if isinstance(cuerpo, dict) else set()
+    esperados = [r for r in (roles or [ROL_RAPIDO, ROL_POTENTE]) if r]
+    if ids and any(r not in ids for r in esperados):
+        return {"ok": False, "estado": "modelo_no_encontrado"}
+    return {"ok": True, "estado": "operativo"}

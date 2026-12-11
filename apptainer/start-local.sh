@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# La línea siguiente acaba en '#' para funcionar aunque el archivo tenga finales CRLF de Windows.
+if grep -lq $'\r' "$0" "$(dirname "$0")"/*.sh 2>/dev/null; then echo "[ARSOFT] ERROR: scripts de apptainer/ con finales CRLF de Windows. Arréglalo con: sed -i 's/\r\$//' apptainer/*.sh  (o clona el repo desde Ubuntu)" >&2; exit 1; fi #
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${ARSOFT_LOCAL_ENV:-$HERE/.env.local}"
@@ -7,6 +9,10 @@ STATE="${ARSOFT_STATE_DIR:-$HOME/arsoft-state}"
 [[ -f "$ENV_FILE" ]] || { echo "Falta $ENV_FILE. Copia .env.local.example y configura PostgreSQL." >&2; exit 2; }
 ARSOFT_AGENT_TIMEOUT_SECONDS="$(printenv ARSOFT_AGENT_TIMEOUT_SECONDS || true)"
 [[ -n "$ARSOFT_AGENT_TIMEOUT_SECONDS" ]] || ARSOFT_AGENT_TIMEOUT_SECONDS=25
+# Las variables opcionales del Backend solo se toman de local.env: se descartan las que vengan
+# exportadas del shell (p. ej. un FORWARDED_ALLOW_IPS=* heredado dejaría falsear la IP del cliente).
+unset ARSOFT_SESSION_MINUTES ARSOFT_CONSULTAS_POR_MINUTO ARSOFT_VALORACIONES_POR_MINUTO \
+      BUSQUEDA_K_MAX FORWARDED_ALLOW_IPS
 source <(sed 's/\r$//' "$ENV_FILE")
 [[ -n "$ARSOFT_AGENT_TIMEOUT_SECONDS" ]] || ARSOFT_AGENT_TIMEOUT_SECONDS=25
 source "$HERE/database-url.sh"
@@ -66,6 +72,10 @@ if [[ "$schema_ok" != "t" ]]; then
   exit 1
 fi
 if ! grep -q '^arsoft-api[[:space:]]' <<< "$instances"; then
+  # PDF del corpus (solo lectura) para el visor de fuentes: GET /documentos/{codigo}.
+  manuales="${ARSOFT_MANUALES_DIR:-$HERE/../data/manuales}"
+  api_binds=()
+  if [[ -d "$manuales" ]]; then api_binds=(--bind "$manuales:/data/manuales:ro"); fi
   # Variables opcionales del Backend: con --cleanenv solo llegan al contenedor si local.env les da
   # valor; si no, el Backend usa sus valores por defecto (ver Backend/readme.md).
   for name in ARSOFT_SESSION_MINUTES ARSOFT_CONSULTAS_POR_MINUTO ARSOFT_VALORACIONES_POR_MINUTO \
@@ -77,7 +87,7 @@ if ! grep -q '^arsoft-api[[:space:]]' <<< "$instances"; then
   APPTAINERENV_DATABASE_URL="$DATABASE_URL" \
   APPTAINERENV_ARSOFT_AGENT_TIMEOUT_SECONDS="$ARSOFT_AGENT_TIMEOUT_SECONDS" \
   APPTAINERENV_AGENTES_URL="${AGENTES_URL:-http://127.0.0.1:8001}" \
-    apptainer instance start --cleanenv "$IMAGES/backend.sif" arsoft-api
+    apptainer instance start --cleanenv "${api_binds[@]}" "$IMAGES/backend.sif" arsoft-api
 fi
 for attempt in {1..20}; do
   if curl --max-time 2 -fsS http://127.0.0.1:8000/health 2>/dev/null; then

@@ -92,6 +92,14 @@ class SinBaseDeDatos(unittest.TestCase):
             self.assertLessEqual(len(sesiones._fallos), 50)
         sesiones._fallos.clear()
 
+    def test_el_tope_cuenta_las_dos_claves_de_cada_intento(self):
+        sesiones._fallos.clear()
+        with patch.object(sesiones, "MAX_CLAVES", 50):
+            for i in range(100):  # cada intento trae usuario e IP nuevos: dos claves
+                sesiones._anotar_fallo(f"u{i}", f"ip{i}")
+                self.assertLessEqual(len(sesiones._fallos), 50)
+        sesiones._fallos.clear()
+
     def test_router_vectorial_montado_y_protegido(self):
         with patch.dict(os.environ, {"ARSOFT_SERVICE_TOKEN": TOKEN_SERVICIO}), TestClient(app) as client:
             r = client.post("/conocimiento/vectorial", json={"vector": [0.1] * 1024, "k": 1})
