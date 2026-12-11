@@ -2,6 +2,7 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
+from html import escape
 from pathlib import Path
 
 PENDIENTE, HECHO, NO_APLICA = "Pendiente", "Hecho", "No aplica"
@@ -53,6 +54,10 @@ class Parte:
         self.resultado, self.criterios_cumplidos = resultado, criterios_cumplidos
         self.observaciones, self.fin = observaciones.strip(), ahora
 
+    def html(self) -> str:
+        """Ficha para el PDF. Todo el texto, del procedimiento o escrito por el técnico, va escapado."""
+        return _html_parte(self)
+
     def texto(self) -> str:
         pro, secciones = self.procedimiento, self.procedimiento["secciones"]
         fecha = "%d/%m/%Y %H:%M"
@@ -90,6 +95,75 @@ class Parte:
         if self.observaciones:
             lineas.extend(["", "Observaciones generales", self.observaciones])
         return "\n".join(lineas) + "\n"
+
+
+# Ficha del parte para el PDF, según la Guía de Formato Unificado del proyecto: Arial, cuerpo de 11 pt con
+# interlineado 1,15 y 6 pt tras cada párrafo, títulos de 16/14/12 pt en negrita sin colores, tablas de
+# línea negra fina de 0,75 pt con el texto a 9 pt y la cabecera en negrita con una línea inferior más gruesa.
+_TABLA = '<table width="100%" border="1" cellspacing="0" cellpadding="4" style="font-size:9pt; line-height:100%;">'
+_CABECERA = "font-weight:bold;"       # la línea gruesa bajo la cabecera la pone views/procedure_window.py
+_TITULOS = {1: (16, 12, 6), 2: (14, 10, 4), 3: (12, 6, 2)}     # tamaño, espacio antes y después (pt)
+
+
+def _titulo(nivel: int, texto: str, pagina_nueva: bool = False) -> str:
+    tam, antes, despues = _TITULOS[nivel]
+    salto = " page-break-before:always;" if pagina_nueva else ""
+    return (f'<h{nivel} style="font-size:{tam}pt; font-weight:bold; margin-top:{antes}pt; '
+            f'margin-bottom:{despues}pt; text-align:left;{salto}">{escape(texto)}</h{nivel}>')
+
+
+def _parrafo(texto: str) -> str:
+    cuerpo = "<br>".join(escape(linea) for linea in texto.splitlines()) or "&nbsp;"
+    return f'<p style="margin-top:0; margin-bottom:6pt; text-align:left;">{cuerpo}</p>'
+
+
+def _celda(texto: str, centrada: bool = False, cabecera: bool = False) -> str:
+    etiqueta, estilo = ("th", _CABECERA) if cabecera else ("td", "")
+    alinear = "center" if centrada else "left"
+    cuerpo = "<br>".join(escape(linea) for linea in texto.splitlines()) or "&nbsp;"
+    return f'<{etiqueta} align="{alinear}" valign="top" style="{estilo}">{cuerpo}</{etiqueta}>'
+
+
+def _html_parte(parte: "Parte") -> str:
+    pro, secciones = parte.procedimiento, parte.procedimiento["secciones"]
+    fecha = "%d/%m/%Y %H:%M"
+    datos = (("Procedimiento", f"{pro['codigo']} — {pro['titulo']} (versión {pro['version']})"),
+             ("Índice de documentación", pro.get("indice", "")), ("Usuario", parte.usuario),
+             ("Versión del vehículo", parte.version_vehiculo), ("Inicio", parte.inicio.strftime(fecha)),
+             ("Fin", parte.fin.strftime(fecha) if parte.fin else ""), ("Resultado", parte.resultado),
+             ("Criterios de aceptación cumplidos", "Sí" if parte.criterios_cumplidos else "No"))
+    trozos = [_titulo(1, "PARTE DE INTERVENCIÓN"), _titulo(2, "Datos de la intervención"), _TABLA]
+    trozos += [f"<tr>{_celda(k)}{_celda(v)}</tr>" for k, v in datos]
+    trozos.append("</table>")
+
+    def seccion(nombre: str) -> None:
+        if secciones.get(nombre):
+            trozos.extend([_titulo(3, nombre), _parrafo(secciones[nombre])])
+
+    trozos.append(_titulo(2, "Antes de empezar"))
+    for nombre in SECCIONES_ANTES:
+        seccion(nombre)
+    for boletin in pro.get("boletines", []):
+        trozos.extend([_titulo(3, f"Boletín que afecta al procedimiento: {boletin['codigo']}"),
+                       _parrafo(boletin["texto"] or "(texto no disponible en el índice)")])
+    trozos.extend([_titulo(2, "Pasos", pagina_nueva=True), _TABLA,     # la tabla no empieza al pie de una página
+                   "<tr>" + "".join(_celda(c, cabecera=True) for c in ("Paso", "Estado", "Medida", "Observaciones"))
+                   + "</tr>"])
+    for paso in parte.pasos:
+        trozos.append("<tr>" + _celda(paso.texto) + _celda(paso.estado) + _celda(paso.medida.strip(), centrada=True)
+                      + _celda(paso.observaciones.strip()) + "</tr>")
+    trozos.append("</table>")
+    trozos.append(_titulo(2, "Verificación y cierre"))
+    for nombre in SECCIONES_DESPUES:
+        seccion(nombre)
+    if parte.observaciones:
+        trozos.extend([_titulo(3, "Observaciones generales"), _parrafo(parte.observaciones)])
+    trozos.extend([_titulo(2, "Firma"), _TABLA,
+                   f"<tr>{_celda('Firma del técnico', cabecera=True)}{_celda('Fecha', cabecera=True)}</tr>",
+                   f"<tr>{_celda(chr(10).join(['', '', '', parte.usuario]))}{_celda(chr(10).join(['', '', '']))}</tr>",
+                   "</table>"])
+    return ('<html><body style="font-family:Arial; font-size:11pt; line-height:115%;">'
+            + "".join(trozos) + "</body></html>")
 
 
 def guardar(parte: Parte, carpeta: Path) -> Path:

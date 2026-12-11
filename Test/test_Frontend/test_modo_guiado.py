@@ -98,6 +98,30 @@ class ReglasDelParte(unittest.TestCase):
                          "Sustituir la bomba.", "Repetir la medición."):
             self.assertIn(esperado, texto)
 
+    def test_ficha_html_del_parte_sigue_la_guia_de_formato(self):
+        p = parte_nuevo()
+        p.pasos[0].estado, p.pasos[0].medida = modelo.HECHO, "<b>11</b> l/min"
+        p.pasos[1].observaciones = "sin acceso"
+        p.cerrar(modelo.NO_CONFORME, False, "Falta <recambio>", FIN)
+        ficha = p.html()
+        for esperado in ("PARTE DE INTERVENCIÓN", "HTM240-PRC-003", "10/12/2026 09:30", "demo", "V2.0",
+                         "Índice de documentación", "Riesgo eléctrico moderado.", "HTM240-BOL-002",
+                         "1. Verificar el modo de mantenimiento.", "Hecho", "Pendiente", "sin acceso",
+                         "No conforme", "Firma del técnico", "Observaciones generales"):
+            self.assertIn(esperado, ficha)
+        for cabecera in ("Paso", "Estado", "Medida", "Observaciones"):
+            self.assertIn(f">{cabecera}</th>", ficha)
+        self.assertIn("Arial", ficha)
+        # el texto del procedimiento y lo que escribe el técnico no se interpretan como HTML
+        for peligro in ("<b>11</b>", "<recambio>", "<indicados>", "< 8 l/min"):
+            self.assertNotIn(peligro, ficha)
+        for escapado in ("&lt;b&gt;11&lt;/b&gt;", "Falta &lt;recambio&gt;", "&lt;indicados&gt;", "&lt; 8 l/min"):
+            self.assertIn(escapado, ficha)
+        # la guía prohíbe colores, fondos y rellenos
+        for prohibido in ("bgcolor", "background"):
+            self.assertNotIn(prohibido, ficha)
+        self.assertNotRegex(ficha, r"(?<!border-)color:")
+
     def test_el_parte_incluye_objetivo_y_documentos_relacionados(self):
         pro = {**PROCEDIMIENTO, "secciones": {**PROCEDIMIENTO["secciones"], "Objetivo": "Comprobar la bomba.",
                                               "Documentos relacionados": "HTM240-PRC-004"}}

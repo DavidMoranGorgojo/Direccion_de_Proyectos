@@ -8,8 +8,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt, Signal
-from PySide6.QtGui import QFont, QPdfWriter, QTextDocument
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QMarginsF, Qt, Signal
+from PySide6.QtGui import (QColor, QFont, QPageLayout, QPageSize, QPdfWriter, QTextDocument, QTextFrameFormat,
+                           QTextLength, QTextTable)
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
                                QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
@@ -325,7 +326,7 @@ class ProcedureWindow(QDialog):
         """PDF si la ruta termina en .pdf; texto en cualquier otro caso."""
         try:
             if ruta.lower().endswith(".pdf"):
-                Path(ruta).write_bytes(_pdf(self.parte.texto()))
+                Path(ruta).write_bytes(_pdf(self.parte.html()))
             else:
                 Path(ruta).write_text(self.parte.texto(), encoding="utf-8")
         except OSError as e:
@@ -376,14 +377,52 @@ class ProcedureWindow(QDialog):
             e.ignore()
 
 
-def _pdf(texto: str) -> bytes:
+# Anchos de columna (%) de las tres tablas de la ficha: datos, pasos y firma.
+_ANCHOS = {2: ((34, 66), (60, 40)), 4: ((44, 13, 15, 28),)}
+
+
+def _dar_formato_tablas(documento: QTextDocument) -> None:
+    """Líneas negras de 0,75 pt, cabecera con una línea inferior de 1,5 pt y anchos de columna.
+    El HTML de Qt no admite estos bordes, así que se aplican sobre las tablas ya cargadas."""
+    negro = QColor("#000000")
+    tablas = [f for f in documento.rootFrame().childFrames() if isinstance(f, QTextTable)]
+    vistas: dict[int, int] = {}
+    for tabla in tablas:
+        columnas = tabla.columns()
+        indice = vistas[columnas] = vistas.get(columnas, -1) + 1
+        formato = tabla.format()
+        formato.setBorder(0.75)
+        formato.setBorderBrush(negro)
+        formato.setBorderStyle(QTextFrameFormat.BorderStyle_Solid)
+        formato.setWidth(QTextLength(QTextLength.PercentageLength, 100))
+        anchos = _ANCHOS.get(columnas, ())
+        if indice < len(anchos):
+            formato.setColumnWidthConstraints([QTextLength(QTextLength.PercentageLength, a) for a in anchos[indice]])
+        if columnas == 4 or (columnas == 2 and indice == 1):     # tablas con fila de cabecera
+            formato.setHeaderRowCount(1)                         # se repite si la tabla cambia de página
+        tabla.setFormat(formato)
+        if columnas == 4 or (columnas == 2 and indice == 1):
+            for columna in range(columnas):
+                celda = tabla.cellAt(0, columna)
+                formato_celda = celda.format().toTableCellFormat()
+                formato_celda.setBottomBorder(1.5)
+                formato_celda.setBottomBorderStyle(QTextFrameFormat.BorderStyle_Solid)
+                formato_celda.setBottomBorderBrush(negro)
+                celda.setFormat(formato_celda)
+
+
+def _pdf(ficha: str) -> bytes:
+    """PDF A4 con los márgenes de la Guía de Formato Unificado: 2,5 cm arriba y abajo, 3 cm a los lados."""
     datos = QByteArray()
     destino = QBuffer(datos)
     destino.open(QIODevice.WriteOnly)
     escritor = QPdfWriter(destino)
+    escritor.setPageSize(QPageSize(QPageSize.A4))
+    escritor.setPageMargins(QMarginsF(30, 25, 30, 25), QPageLayout.Millimeter)
     documento = QTextDocument()
-    documento.setDefaultFont(QFont("Segoe UI", 10))
-    documento.setPlainText(texto)
+    documento.setDefaultFont(QFont("Arial", 11))
+    documento.setHtml(ficha)
+    _dar_formato_tablas(documento)
     documento.print_(escritor)
     del escritor                         # al destruirse termina de escribir el PDF
     destino.close()
