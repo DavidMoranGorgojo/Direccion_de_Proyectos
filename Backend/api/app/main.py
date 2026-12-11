@@ -32,6 +32,7 @@ from .registro import registrar
 from .registro import router as registro
 from .sesiones import router as sesiones
 from .sesiones import usuario_actual
+from .usuarios import router as usuarios
 from .valoracion import router as valoracion
 from .vectorial import crear_router as crear_router_vectorial
 
@@ -72,6 +73,7 @@ app.include_router(valoracion)  # POST /valoracion (CTR-001)
 app.include_router(documentos)  # GET /documentos/{codigo}: PDF para el visor de fuentes
 app.include_router(procedimientos)  # GET /procedimientos (modo guiado)
 app.include_router(metricas)  # GET /metricas (panel de administrador)
+app.include_router(usuarios)  # alta y baja de usuarios (administrador)
 
 
 @app.get("/", include_in_schema=False)

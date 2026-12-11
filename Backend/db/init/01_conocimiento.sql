@@ -167,4 +167,7 @@ CREATE TABLE IF NOT EXISTS aplicacion.incidencia (
 -- Como mucho una incidencia sin resolver por conversación
 CREATE UNIQUE INDEX IF NOT EXISTS incidencia_una_pendiente
     ON aplicacion.incidencia (conversacion_id) WHERE estado <> 'resuelta';
+-- Responsable cuando quien la abrió se da de baja; si es nulo, la lleva su autor.
+ALTER TABLE aplicacion.incidencia
+    ADD COLUMN IF NOT EXISTS asignada_a BIGINT REFERENCES aplicacion.usuario (id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS incidencia_por_usuario ON aplicacion.incidencia (usuario_id, creada_en DESC);

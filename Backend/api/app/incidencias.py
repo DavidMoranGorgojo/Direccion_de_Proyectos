@@ -7,7 +7,8 @@
   PATCH /incidencias/{id}  {"estado", "causa", "solucion"} causa y solución son obligatorias al resolver
   GET   /incidencias/referencias                           casos anteriores del corpus (HTM240-HIS-001)
 
-Todas exigen sesión. El administrador ve todas las incidencias; cada usuario, las suyas (una ajena da 404).
+Todas exigen sesión. El administrador ve todas las incidencias; cada usuario, las que lleva (una ajena da 404):
+las que abrió o las que le traspasaron al dar de baja a otro.
 La conversación se copia de aplicacion.mensaje al escalar: no se acepta texto de conversación del cliente
 y borrar el chat no borra la incidencia.
 """
@@ -21,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from .links import connect
 from .sesiones import usuario_actual
+from .usuarios import RESPONSABLE
 
 router = APIRouter(prefix="/incidencias", tags=["Incidencias"])
 Estado = Literal["abierta", "en_curso", "resuelta"]
@@ -37,13 +39,22 @@ RESULTADOS = {"respuesta": "respondida con documentación", "sin_evidencia": "si
 # La búsqueda ignora mayúsculas y tildes: se normalizan igual el texto guardado y lo buscado
 _NORMAL = "translate(lower({}), 'áéíóúü', 'aeiouu')"
 SOLO_AUTOR = {"codigo_error": "solo_autor",
-              "mensaje": "Solo el técnico que abrió la incidencia puede resolverla."}
+              "mensaje": "Solo el técnico que lleva la incidencia puede resolverla."}
 
-_SELECT = """
-    SELECT i.*, coalesce(u.nombre_usuario, '') AS usuario, coalesce(r.nombre_usuario, '') AS resolutor
+
+
+def _nombre(alias: str) -> str:
+    """El nombre de un usuario se conserva tras darlo de baja, pero se dice."""
+    return (f"coalesce({alias}.nombre_usuario || "
+            f"CASE WHEN {alias}.activo THEN '' ELSE ' (usuario eliminado)' END, '')")
+
+
+_SELECT = f"""
+    SELECT i.*, {_nombre("u")} AS usuario, {_nombre("r")} AS resolutor, {_nombre("a")} AS responsable
     FROM aplicacion.incidencia i
     LEFT JOIN aplicacion.usuario u ON u.id = i.usuario_id
     LEFT JOIN aplicacion.usuario r ON r.id = i.resuelta_por
+    LEFT JOIN aplicacion.usuario a ON a.id = i.asignada_a
 """
 
 
@@ -65,7 +76,7 @@ def _iso(fecha) -> str:
 def _incidencia(fila: dict, con_conversacion: bool = True) -> dict:
     datos = {
         "id": fila["id"], "conversacion_id": fila["conversacion_id"], "usuario": fila["usuario"],
-        "estado": fila["estado"], "resumen": fila["resumen"], "causa": fila["causa"],
+        "responsable": fila["responsable"], "estado": fila["estado"], "resumen": fila["resumen"], "causa": fila["causa"],
         "solucion": fila["solucion"], "resuelta_por": fila["resolutor"], "creada_en": _iso(fila["creada_en"]),
         "actualizada_en": _iso(fila["actualizada_en"]), "resuelta_en": _iso(fila["resuelta_en"]),
     }
@@ -108,13 +119,14 @@ def resumir(mensajes: list[dict], comentario: str) -> str:
 def _propia(conn, incidencia_id: int, usuario: dict, bloquear: bool = False) -> dict:
     """La incidencia si el usuario puede verla. Una ajena responde como una inexistente."""
     fila = conn.execute(
-        _SELECT + " WHERE i.id = %s AND (%s OR i.usuario_id = %s)" + (" FOR UPDATE OF i" if bloquear else ""),
+        _SELECT + f" WHERE i.id = %s AND (%s OR {RESPONSABLE} = %s)" + (" FOR UPDATE OF i" if bloquear else ""),
         (incidencia_id, usuario["rol"] == "admin", usuario["id"])).fetchone()
     if not fila:
         raise HTTPException(404, detail=NO_ENCONTRADA)
-    # La cierra el técnico que la abrió; el administrador solo si ese usuario ya no existe.
-    huerfana = fila["usuario_id"] is None and usuario["rol"] == "admin"
-    return {**fila, "puede_resolver": huerfana or fila["usuario_id"] == usuario["id"]}
+    # La cierra quien la lleva; el administrador solo si ese usuario ya no existe.
+    responsable = fila["asignada_a"] if fila["asignada_a"] is not None else fila["usuario_id"]
+    huerfana = responsable is None and usuario["rol"] == "admin"
+    return {**fila, "puede_resolver": huerfana or responsable == usuario["id"]}
 
 
 @router.post("", status_code=201)
@@ -157,7 +169,7 @@ def listar(usuario: Annotated[dict, Depends(usuario_actual)],
            limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
     condiciones, valores = [], {"limit": limit, "offset": offset}
     if usuario["rol"] != "admin":
-        condiciones.append("i.usuario_id = %(usuario)s")
+        condiciones.append(f"{RESPONSABLE} = %(usuario)s")
         valores["usuario"] = usuario["id"]
     if estado:
         condiciones.append("i.estado = %(estado)s")

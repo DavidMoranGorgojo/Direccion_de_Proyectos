@@ -193,6 +193,23 @@ QDialog#panelMetricas QHeaderView::section { background: #212836; border: none; 
 QDialog#panelMetricas QTabBar::tab { background: #12151d; padding: 6px 14px; }
 QDialog#panelMetricas QTabBar::tab:selected { background: #212836; }
 QDialog#panelMetricas QCalendarWidget QWidget { background: #1e2330; }
+/* ---------- Usuarios (solo admin) ---------- */
+QPushButton#btnUsuarios {
+    background: transparent; border: 1px solid #2a303b; border-radius: 10px; text-align: left; padding: 8px 14px;
+}
+QPushButton#btnUsuarios:hover { border: 1px solid #0893fa; }
+QDialog#panelUsuarios, QDialog#altaUsuario, QDialog#bajaUsuario { background: #171b25; color: #e6e8ec; }
+QDialog#panelUsuarios QLabel, QDialog#altaUsuario QLabel, QDialog#bajaUsuario QLabel { background: transparent; color: #e6e8ec; }
+QDialog#panelUsuarios QTableWidget { background: #151a21; border: 1px solid #2a303b; selection-background-color: #12324a; }
+QDialog#panelUsuarios QHeaderView::section { background: #212836; border: none; padding: 6px; }
+QDialog#panelUsuarios QPushButton, QDialog#altaUsuario QPushButton, QDialog#bajaUsuario QPushButton,
+QDialog#altaUsuario QComboBox, QDialog#bajaUsuario QComboBox {
+    background: #2b313c; color: #e6e8ec; border: 1px solid #3a4250; border-radius: 6px; padding: 6px 12px;
+}
+QDialog#panelUsuarios QPushButton:disabled, QDialog#altaUsuario QPushButton:disabled,
+QDialog#bajaUsuario QPushButton:disabled { color: #6b7383; }
+QLabel#estadoUsuarios { color: #e0a93b; }
+
 /* ---------- Incidencias ---------- */
 QPushButton#btnEscalate, QPushButton#btnIncidents { background: #2b313c; border: 1px solid #3a4250; border-radius: 8px; padding: 5px 12px; font-size: 12px; }
 QPushButton#btnEscalate:hover, QPushButton#btnIncidents:hover { border: 1px solid #0893fa; }

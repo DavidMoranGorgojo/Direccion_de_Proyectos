@@ -29,6 +29,7 @@ def describe(item: dict) -> str:
     """Texto plano del detalle: resumen, cierre y conversación."""
     lines = [f"Incidencia nº {item['id']} · {ESTADOS.get(item['estado'], item['estado'])}",
              f"Abierta por {item.get('usuario') or 'usuario eliminado'} el {_date(item.get('creada_en', ''))}",
+             *([f"Responsable: {item['responsable']}"] if item.get("responsable") else []),
              "", item.get("resumen", "")]
     if item["estado"] == "resuelta":
         lines += ["", f"CAUSA\n{item['causa']}", "", f"SOLUCIÓN\n{item['solucion']}", "",
