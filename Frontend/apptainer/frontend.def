@@ -35,7 +35,8 @@ From: python@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e
         libportaudio2 \
         libasound2-plugins \
         fontconfig \
-        fonts-noto-color-emoji && \
+        fonts-noto-color-emoji \
+        fonts-liberation && \
     rm -rf /var/lib/apt/lists/*
 
     python -m pip install --no-cache-dir \
@@ -62,6 +63,8 @@ From: python@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e
     # Se ejecuta al final de la construcción: falla el build si la imagen no arranca.
     # Sin fuente de emoji no se ven 👍 👎 👤 🎙; sin el plugin de PulseAudio no hay micrófono.
     fc-list | grep -qi 'Noto Color Emoji'
+    # El PDF del parte pide Arial (guía de formato): en la imagen la sirve Liberation Sans, de las mismas medidas
+    fc-match Arial | grep -qi 'Liberation Sans'
     test -f /etc/asound.conf
     ls /usr/lib/*/alsa-lib/libasound_module_pcm_pulse.so
     cd /opt/arsoft/frontend

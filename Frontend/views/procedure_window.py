@@ -378,7 +378,7 @@ class ProcedureWindow(QDialog):
 
 
 # Anchos de columna (%) de las tres tablas de la ficha: datos, pasos y firma.
-_ANCHOS = {2: ((34, 66), (60, 40)), 4: ((44, 13, 15, 28),)}
+_ANCHOS = {2: ((34, 66), (60, 40)), 4: ((40, 17, 15, 28),)}
 
 
 def _dar_formato_tablas(documento: QTextDocument) -> None:
