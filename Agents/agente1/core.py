@@ -1932,6 +1932,13 @@ def _respuesta_fallback_extractiva(pregunta: str, evidencias: list, agente: Agen
 _RE_INICIO_FRASE = re.compile(r"(?m)^[ \t]*(?:(?:[-*•]|\d+[.)])[ \t]+)?|(?:(?<=[.!?])|(?<=\]\.))[ \t]+(?=[A-ZÁÉÍÓÚÑ¿¡])")
 
 
+# La frase ya avisa de que habla de una intervención pasada. «En casos de…» o «en el caso de que»
+# no avisan de nada.
+_RE_YA_DICE_CASO = re.compile(
+    r"-CASO-|\b(?:un|otro|este|ese|dicho)\s+caso\b(?!\s+de\b)|\bhistorial\b|"
+    r"\bcasos?\s+(?:anterior|previo|hist[oó]ric|documentad|registrad|similar)", re.IGNORECASE)
+
+
 def _marcar_casos_antiguos(texto: str) -> str:
     """Una frase apoyada solo en el historial (HIS) es lo que pasó en otro vehículo, no lo documentado:
     si no lo dice, se le antepone. Solo toca la presentación, después de verificar."""
@@ -1942,7 +1949,7 @@ def _marcar_casos_antiguos(texto: str) -> str:
         antes = texto[:cita.start()].rstrip(" \t.")
         inicios = [m.end() for m in _RE_INICIO_FRASE.finditer(antes)]
         inicio = inicios[-1] if inicios else 0
-        if not re.search(r"\bcasos?\b|-CASO-", antes[inicio:], re.IGNORECASE):
+        if not _RE_YA_DICE_CASO.search(antes[inicio:]):
             marcas.append(inicio)
     for inicio in sorted(set(marcas), reverse=True):
         texto = f"{texto[:inicio]}En un caso anterior: {texto[inicio:]}"

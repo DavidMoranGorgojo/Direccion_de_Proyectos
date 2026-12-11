@@ -16,6 +16,14 @@ class CasosAntiguos(unittest.TestCase):
                          f"El código indica fallo del PTC. [{NORMA}]\n"
                          f"- En un caso anterior: La causa fue un relé soldado. [{CASO}]")
 
+    def test_la_palabra_caso_no_basta_para_darlo_por_avisado(self):
+        for frase in ("En casos de colmatación severa se activan dos testigos.",
+                      "En el caso de que persista, sustituya el módulo.",
+                      "En un caso de colmatación se activa el testigo."):
+            with self.subTest(frase=frase):
+                self.assertEqual(core._marcar_casos_antiguos(f"{frase} [{CASO}]"),
+                                 f"En un caso anterior: {frase} [{CASO}]")
+
     def test_en_la_misma_linea_solo_se_marca_la_frase_del_caso(self):
         texto = f"Revise el relé [{NORMA}]. La causa fue un relé soldado [{CASO}]."
         self.assertEqual(core._marcar_casos_antiguos(texto),
@@ -24,6 +32,8 @@ class CasosAntiguos(unittest.TestCase):
     def test_no_se_toca_lo_ya_dicho_ni_lo_que_apoya_una_norma(self):
         for texto in (f"Un caso anterior halló una microfisura. [{CASO}]",
                       f"HTM-CASO-021 halló una microfisura. [{CASO}]",
+                      f"En casos anteriores tardó 22 minutos. [{CASO}]",
+                      f"Otro caso diagnosticó una fuga interna. [{CASO}]",
                       f"La causa es un relé abierto. [{NORMA}, {CASO}]",
                       f"La causa es un relé abierto. [{NORMA}]"):
             with self.subTest(texto=texto):
