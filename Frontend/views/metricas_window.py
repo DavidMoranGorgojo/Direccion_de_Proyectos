@@ -3,8 +3,9 @@
 from datetime import datetime
 
 from PySide6.QtCore import QDate, Qt, Signal
+from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (QAbstractItemView, QDateEdit, QDialog, QFrame, QHBoxLayout, QHeaderView,
-                               QLabel, QPushButton, QTableWidget, QTableWidgetItem, QTabWidget,
+                               QLabel, QPushButton, QSizePolicy, QTableWidget, QTableWidgetItem, QTabWidget,
                                QVBoxLayout)
 
 from models.dates import parse
@@ -13,6 +14,35 @@ from services import metricas
 ESTADOS = {"respuesta": "Respondidas", "sin_evidencia": "Sin evidencia", "aclaracion": "Aclaración",
            "fuera_de_ambito": "Fuera de ámbito", "error": "Error"}
 DIAS_POR_DEFECTO = 30
+# Fondo de cada estado: el que más se ve es «Respondidas»; los errores, apagados.
+COLOR_ESTADO = {"respuesta": "#1f7a4a", "aclaracion": "#223a5e", "sin_evidencia": "#4a3b17",
+                "fuera_de_ambito": "#2c313c", "error": "#43262b"}
+
+
+def _nivel(valor: float | None, bien: float, regular: float) -> str:
+    """Latencias: cuanto menos, mejor."""
+    return "neutro" if valor is None else "bien" if valor <= bien else "regular" if valor <= regular else "mal"
+
+
+def nivel_mediana(ms: float | None) -> str:
+    return _nivel(ms, 8000, 15000)
+
+
+def nivel_p95(ms: float | None) -> str:
+    return _nivel(ms, 15000, 25000)       # 25 s es el máximo Backend→Agentes (RF-BE-02)
+
+
+def nivel_utiles(porcentaje: float | None) -> str:
+    if porcentaje is None:
+        return "neutro"
+    return "mal" if porcentaje < 50 else "regular" if porcentaje <= 75 else "bien"
+
+
+class _CeldaFecha(QTableWidgetItem):
+    """Ordena por la fecha real y no por el texto dd/mm/aaaa."""
+
+    def __lt__(self, otra):
+        return str(self.data(Qt.UserRole)) < str(otra.data(Qt.UserRole))
 
 
 def _numero(valor: float | None, unidad: str, divisor: int = 1) -> str:
@@ -33,6 +63,9 @@ class PanelMetricas(QDialog):
         self.setObjectName("panelMetricas")
         self.setWindowTitle("Panel de métricas")
         self.setAttribute(Qt.WA_DeleteOnClose)
+        self.setWindowFlags(Qt.Window | Qt.WindowTitleHint | Qt.WindowSystemMenuHint
+                            | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint)
+        self._cajas: dict[str, QFrame] = {}
         self.resize(820, 580)
         raiz = QVBoxLayout(self)
 
@@ -59,6 +92,7 @@ class PanelMetricas(QDialog):
         self.utiles = self._cifra(cifras, "Valoraciones útiles", "Utiles")
         raiz.addLayout(cifras)
 
+        self._pintar_cifras()
         pestanas = QTabWidget()
         self.t_estados = self._tabla(pestanas, "Por estado", "tablaEstados", ["Estado", "Consultas", "%"], 0)
         self.t_dias = self._tabla(pestanas, "Por día", "tablaDias", ["Día", "Consultas", "Respondidas"], 0)
@@ -66,6 +100,8 @@ class PanelMetricas(QDialog):
                                         ["Documento", "Versión", "Consultas que lo citan"], 0)
         self.t_sin = self._tabla(pestanas, "Sin respuesta", "tablaSinRespuesta",
                                  ["Fecha", "Estado", "Pregunta"], 2)
+        self._ordenable(self.t_dias, Qt.AscendingOrder)
+        self._ordenable(self.t_sin, Qt.DescendingOrder)
         raiz.addWidget(pestanas)
         self.cargar()
 
@@ -78,15 +114,58 @@ class PanelMetricas(QDialog):
 
     def _cifra(self, fila: QHBoxLayout, titulo: str, nombre: str) -> tuple[QLabel, QLabel]:
         caja = QFrame()
-        caja.setObjectName("cifraMetrica")
+        caja.setObjectName(f"cifra{nombre}")
+        caja.setProperty("rol", "cifra")
+        caja.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)    # al ampliar crecen las tablas
         lay = QVBoxLayout(caja)
         valor, detalle = QLabel("—"), QLabel()
         valor.setObjectName(f"valor{nombre}")
         detalle.setObjectName(f"detalle{nombre}")
-        for w in (QLabel(titulo), valor, detalle):
-            lay.addWidget(w)
+        interior = QFrame()                     # el número, en una caja más clara
+        interior.setProperty("rol", "valor")
+        dentro = QVBoxLayout(interior)
+        for w in (valor, detalle):
+            w.setAlignment(Qt.AlignCenter)
+            dentro.addWidget(w)
+        rotulo = QLabel(titulo)
+        rotulo.setProperty("rol", "titulo")
+        lay.addWidget(rotulo)
+        lay.addWidget(interior, 1)
+        self._cajas[nombre] = caja
         fila.addWidget(caja)
         return valor, detalle
+
+    def _pintar_cifras(self, latencia: dict | None = None, porcentaje: float | None = None) -> None:
+        latencia = latencia or {}
+        niveles = {"Total": "total", "Mediana": nivel_mediana(latencia.get("mediana")),
+                   "P95": nivel_p95(latencia.get("p95")), "Utiles": nivel_utiles(porcentaje)}
+        for nombre, nivel in niveles.items():
+            caja = self._cajas[nombre]
+            caja.setProperty("nivel", nivel)
+            for w in (caja, *caja.findChildren(QFrame), *caja.findChildren(QLabel)):
+                w.style().unpolish(w)           # la hoja de estilos depende de la propiedad
+                w.style().polish(w)
+
+    def _ordenable(self, tabla: QTableWidget, orden: Qt.SortOrder) -> None:
+        """Pulsar la cabecera de la fecha (columna 0) invierte el orden; las demás no ordenan."""
+        cabecera = tabla.horizontalHeader()
+        cabecera.setSortIndicatorShown(True)
+        cabecera.setSectionsClickable(True)
+        cabecera.setSortIndicator(0, orden)
+        tabla.setProperty("orden", orden == Qt.AscendingOrder)
+
+        def invertir(columna: int) -> None:
+            if columna == 0:
+                tabla.setProperty("orden", not tabla.property("orden"))
+            self._ordenar(tabla)
+
+        cabecera.sectionClicked.connect(invertir)
+
+    @staticmethod
+    def _ordenar(tabla: QTableWidget) -> None:
+        orden = Qt.AscendingOrder if tabla.property("orden") else Qt.DescendingOrder
+        tabla.horizontalHeader().setSortIndicator(0, orden)
+        tabla.sortItems(0, orden)
 
     def _tabla(self, pestanas: QTabWidget, titulo: str, nombre: str, columnas: list[str],
                ancha: int) -> QTableWidget:
@@ -95,18 +174,32 @@ class PanelMetricas(QDialog):
         tabla.setHorizontalHeaderLabels(columnas)
         tabla.verticalHeader().setVisible(False)
         tabla.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        tabla.horizontalHeader().setMinimumSectionSize(90)                # «100,0 %» sin recortar
         tabla.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         tabla.horizontalHeader().setSectionResizeMode(ancha, QHeaderView.Stretch)
         pestanas.addTab(tabla, titulo)
         return tabla
 
     @staticmethod
-    def _rellenar(tabla: QTableWidget, filas: list[tuple]) -> None:
+    def _rellenar(tabla: QTableWidget, filas: list[tuple], claves: list[str] | None = None) -> None:
         tabla.setRowCount(len(filas))
         for f, fila in enumerate(filas):
             for c, valor in enumerate(fila):
-                celda = QTableWidgetItem(str(valor))  # texto plano: la pregunta no se interpreta
+                # texto plano: la pregunta no se interpreta
+                celda = (_CeldaFecha if claves and c == 0 else QTableWidgetItem)(str(valor))
+                if claves and c == 0:
+                    celda.setData(Qt.UserRole, claves[f])
                 tabla.setItem(f, c, celda)
+
+    @staticmethod
+    def _colorear(tabla: QTableWidget, fila: int, columnas, estado: str) -> None:
+        for c in columnas:
+            celda = tabla.item(fila, c)
+            celda.setBackground(QBrush(QColor(COLOR_ESTADO[estado])))
+            if estado == "respuesta":
+                fuente = celda.font()
+                fuente.setBold(True)
+                celda.setFont(fuente)
 
     # ------------------------------------------------------------ datos
     def cargar(self) -> None:
@@ -140,21 +233,30 @@ class PanelMetricas(QDialog):
         self.p95[0].setText(_numero(latencia["p95"], "s", 1000))
         self.utiles[0].setText(_numero(votos["porcentaje_utiles"], "%"))
         self.utiles[1].setText(f"{votos['utiles']} de {votos['total']} valoradas")
+        self._pintar_cifras(latencia, votos["porcentaje_utiles"])
         self._rellenar(self.t_estados, [
             (texto, d["por_estado"].get(clave, 0),
              _numero(100 * d["por_estado"].get(clave, 0) / total if total else None, "%"))
             for clave, texto in ESTADOS.items()])
+        for fila, clave in enumerate(ESTADOS):
+            self._colorear(self.t_estados, fila, range(3), clave)
         self._rellenar(self.t_dias, [(_fecha(x["fecha"], "%d/%m/%Y"), x["total"], x["respondidas"])
-                                     for x in d["por_dia"]])
+                                     for x in d["por_dia"]], [x["fecha"] for x in d["por_dia"]])
+        for fila in range(self.t_dias.rowCount()):
+            self._colorear(self.t_dias, fila, (1,), "aclaracion")
+            self._colorear(self.t_dias, fila, (2,), "respuesta")
+        self._ordenar(self.t_dias)
         self._rellenar(self.t_documentos, [(x["documento"], x["version"], x["citas"])
                                            for x in d["documentos"]])
         self._rellenar(self.t_sin, [
             (_fecha(x["creado_en"], "%d/%m/%Y %H:%M"), ESTADOS.get(x["estado"], x["estado"]), x["pregunta"])
-            for x in d["sin_respuesta"]])
+            for x in d["sin_respuesta"]], [x["creado_en"] for x in d["sin_respuesta"]])
+        self._ordenar(self.t_sin)
 
     def _vaciar(self) -> None:
         for valor, detalle in (self.total, self.mediana, self.p95, self.utiles):
             valor.setText("—")
             detalle.setText("")
+        self._pintar_cifras()
         for tabla in (self.t_estados, self.t_dias, self.t_documentos, self.t_sin):
             tabla.setRowCount(0)

@@ -170,8 +170,20 @@ QDialog#panelMetricas { background: #171b25; }
 QPushButton#btnActualizarMetricas { background: #0893fa; border: none; border-radius: 8px; padding: 6px 14px; }
 QPushButton#btnActualizarMetricas:disabled { background: #2b313c; }
 QLabel#estadoMetricas { color: #e0a93b; }
-QFrame#cifraMetrica { background: #1e2330; border: 1px solid #2a303b; border-radius: 10px; }
-QFrame#cifraMetrica QLabel { background: transparent; }
+QFrame[rol="cifra"] { border-radius: 10px; }
+QFrame[rol="cifra"] QLabel { background: transparent; }
+QFrame[rol="cifra"] QLabel[rol="titulo"] { font-weight: 700; color: #ffffff; }
+QFrame[rol="valor"] { border-radius: 8px; }
+QFrame[rol="cifra"][nivel="total"] { background: #16364f; border: 1px solid #7dd3fc; }
+QFrame[rol="cifra"][nivel="total"] QFrame[rol="valor"] { background: #245578; border: none; }
+QFrame[rol="cifra"][nivel="bien"] { background: #14412c; border: 1px solid #86efac; }
+QFrame[rol="cifra"][nivel="bien"] QFrame[rol="valor"] { background: #1f6342; border: none; }
+QFrame[rol="cifra"][nivel="regular"] { background: #4a3a12; border: 1px solid #fde047; }
+QFrame[rol="cifra"][nivel="regular"] QFrame[rol="valor"] { background: #6e571b; border: none; }
+QFrame[rol="cifra"][nivel="mal"] { background: #4a1d22; border: 1px solid #fca5a5; }
+QFrame[rol="cifra"][nivel="mal"] QFrame[rol="valor"] { background: #6e2b33; border: none; }
+QFrame[rol="cifra"][nivel="neutro"] { background: #1e2330; border: 1px solid #e6e8ec; }
+QFrame[rol="cifra"][nivel="neutro"] QFrame[rol="valor"] { background: #2b313c; border: none; }
 QLabel#valorTotal, QLabel#valorMediana, QLabel#valorP95, QLabel#valorUtiles { font-size: 24px; font-weight: 700; }
 QDialog#panelMetricas QDateEdit, QDialog#panelMetricas QTableWidget, QDialog#panelMetricas QTabWidget::pane {
     background: #151a21; border: 1px solid #2a303b;
