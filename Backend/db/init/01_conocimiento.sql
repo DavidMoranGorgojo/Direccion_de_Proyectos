@@ -128,6 +128,12 @@ CREATE TABLE IF NOT EXISTS aplicacion.registro_consulta (
     latencia_ms     DOUBLE PRECISION,
     creado_en       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Tokens que gastó la consulta en cada modelo del clúster. Nulos si no se midieron (consultas anteriores).
+ALTER TABLE aplicacion.registro_consulta
+    ADD COLUMN IF NOT EXISTS tokens_rapido_entrada  INTEGER CHECK (tokens_rapido_entrada  >= 0),
+    ADD COLUMN IF NOT EXISTS tokens_rapido_salida   INTEGER CHECK (tokens_rapido_salida   >= 0),
+    ADD COLUMN IF NOT EXISTS tokens_potente_entrada INTEGER CHECK (tokens_potente_entrada >= 0),
+    ADD COLUMN IF NOT EXISTS tokens_potente_salida  INTEGER CHECK (tokens_potente_salida  >= 0);
 CREATE INDEX IF NOT EXISTS registro_por_fecha ON aplicacion.registro_consulta (creado_en DESC);
 CREATE INDEX IF NOT EXISTS registro_por_usuario ON aplicacion.registro_consulta (usuario_id, creado_en DESC);
 -- CTR-001 · POST /valoracion busca la respuesta por usuario y trace_id.

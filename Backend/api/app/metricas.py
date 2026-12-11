@@ -84,6 +84,15 @@ def agregar(conn, desde: date | None, hasta: date | None, zona: str) -> dict:
         SELECT creado_en, pregunta, estado, codigo_error FROM consultas
         WHERE estado = ANY(%(sin)s) ORDER BY creado_en DESC, id DESC LIMIT %(max_sin)s""")
 
+    # Solo cuentan las consultas con medida: las anteriores al registro de tokens no tienen dato.
+    tokens = filas("""
+        SELECT (creado_en AT TIME ZONE %(zona)s)::date AS fecha, count(*) AS consultas,
+               sum(tokens_rapido_entrada) AS rapido_entrada, sum(tokens_rapido_salida) AS rapido_salida,
+               sum(tokens_potente_entrada) AS potente_entrada, sum(tokens_potente_salida) AS potente_salida
+        FROM consultas WHERE tokens_rapido_entrada IS NOT NULL GROUP BY 1 ORDER BY 1""")
+    campos = ("rapido_entrada", "rapido_salida", "potente_entrada", "potente_salida")
+    suma = {c: sum(int(f[c]) for f in tokens) for c in campos}
+
     # Sin el usuario: el administrador ve qué falló, no quién votó.
     negativas = filas("""
         SELECT v.creado_en, c.pregunta, v.respuesta, v.motivo
@@ -105,6 +114,12 @@ def agregar(conn, desde: date | None, hasta: date | None, zona: str) -> dict:
         "por_dia": [{**f, "fecha": f["fecha"].isoformat()} for f in por_dia],
         "documentos": documentos,
         "sin_respuesta": [{**f, "creado_en": _iso(f["creado_en"])} for f in sin_respuesta],
+        "tokens": {
+            "consultas_con_dato": sum(f["consultas"] for f in tokens),
+            "rapido": {"entrada": suma["rapido_entrada"], "salida": suma["rapido_salida"]},
+            "potente": {"entrada": suma["potente_entrada"], "salida": suma["potente_salida"]},
+            "por_dia": [{"fecha": f["fecha"].isoformat(), **{c: int(f[c]) for c in campos}} for f in tokens],
+        },
         "negativas": [{**f, "creado_en": _iso(f["creado_en"])} for f in negativas],
     }
 

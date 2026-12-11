@@ -112,12 +112,35 @@ class Fuente(BaseModel):
         return value
 
 
+def _uso_valido(valor) -> dict | None:
+    """Tokens por modelo ({"rapido": {"entrada", "salida"}, "potente": {…}}) o None. Un dato mal formado
+    no tumba la respuesta: solo se queda sin registrar el gasto."""
+    if not isinstance(valor, dict):
+        return None
+    uso = {}
+    for modelo in ("rapido", "potente"):
+        parte = valor.get(modelo)
+        if not isinstance(parte, dict):
+            return None
+        cuentas = [parte.get(s) for s in ("entrada", "salida")]
+        if not all(isinstance(c, int) and not isinstance(c, bool) and c >= 0 for c in cuentas):
+            return None
+        uso[modelo] = {"entrada": cuentas[0], "salida": cuentas[1]}
+    return uso
+
+
 class RespuestaAgentes(BaseModel):
     trace_id: str = Field(min_length=1)
     estado: Literal["respuesta", "aclaracion", "sin_evidencia", "fuera_de_ambito", "error"]
     texto: str
     fuentes: list[Fuente]
     codigo_error: str
+    uso_llm: dict | None = None  # tokens de la consulta: se guardan en el registro y no salen al cliente
+
+    @field_validator("uso_llm", mode="before")
+    @classmethod
+    def uso_sin_romper_la_respuesta(cls, valor):
+        return _uso_valido(valor)
 
     @model_validator(mode="after")
     def contrato_estado_fuentes_y_error(self):
@@ -135,6 +158,7 @@ class RespuestaAgentes(BaseModel):
 
 class RespuestaConsulta(RespuestaAgentes):
     conversacion_id: str
+    uso_llm: dict | None = Field(default=None, exclude=True)  # nunca en la respuesta a /consulta
 
 
 def authorize_consultation(usuario: Annotated[dict, Depends(usuario_actual)]) -> dict:
@@ -276,6 +300,6 @@ def guardar(usuario: dict, pregunta: str, result: RespuestaConsulta, latencia_ms
             registrar(conn, pregunta=pregunta, estado=result.estado, usuario_id=usuario["id"],
                       conversacion_id=result.conversacion_id, trace_id=result.trace_id,
                       codigo_error=result.codigo_error, chunk_ids=[f.chunk_id for f in result.fuentes],
-                      latencia_ms=round(latencia_ms, 2))
+                      latencia_ms=round(latencia_ms, 2), uso_llm=result.uso_llm)
     except (psycopg.Error, ConversacionAjena):
         log.exception("No se pudo guardar el turno en el historial ni en el registro")

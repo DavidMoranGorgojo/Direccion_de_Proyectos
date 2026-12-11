@@ -41,6 +41,7 @@ import logging
 import os
 import re
 import socket
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -331,6 +332,10 @@ class ClienteClusterLegio:
         self.modelo_rapido = (modelo_rapido or os.environ.get("LLM_ROL_RAPIDO") or ROL_RAPIDO).strip()
         self.modelo_potente = (modelo_potente or os.environ.get("LLM_ROL_POTENTE") or ROL_POTENTE).strip()
 
+        # Tokens gastados por modelo desde el último reiniciar_uso(): la consulta que se está atendiendo.
+        self._uso: Dict[str, Dict[str, int]] = {}
+        self._candado_uso = threading.Lock()
+
         # Resolución segura de clave privada
         self._api_key = api_key or resolver_api_key()
 
@@ -470,7 +475,35 @@ class ClienteClusterLegio:
             t_inicio=t_inicio,
         )
 
+    def reiniciar_uso(self) -> None:
+        with self._candado_uso:
+            self._uso = {}
+
+    def uso(self) -> Optional[Dict[str, Dict[str, int]]]:
+        """Tokens de entrada y salida por modelo desde el último reiniciar_uso(), o None si el clúster
+        no informó de ninguno (no se inventa un cero)."""
+        with self._candado_uso:
+            if not self._uso:
+                return None
+            return {rol: dict(self._uso.get(rol, {"entrada": 0, "salida": 0})) for rol in (ROL_RAPIDO, ROL_POTENTE)}
+
+    def _anotar_uso(self, rol: str, datos: Any) -> None:
+        """Suma el ``usage`` de una respuesta, también si no sirve (truncada, vacía): los tokens se gastaron."""
+        uso = datos.get("usage") if isinstance(datos, dict) else None
+        if rol not in (ROL_RAPIDO, ROL_POTENTE) or not isinstance(uso, dict) or not uso:
+            return
+
+        def cuenta(clave: str) -> int:
+            valor = uso.get(clave)
+            return valor if isinstance(valor, int) and not isinstance(valor, bool) and valor >= 0 else 0
+
+        with self._candado_uso:
+            acumulado = self._uso.setdefault(rol, {"entrada": 0, "salida": 0})
+            acumulado["entrada"] += cuenta("prompt_tokens")
+            acumulado["salida"] += cuenta("completion_tokens")
+
     def _interpretar(self, datos: Any, rol: str, t_inicio: float, via: str) -> str:
+        self._anotar_uso(rol, datos)
         duracion_ms = (time.monotonic() - t_inicio) * 1000
         try:
             texto = interpretar_respuesta_chat(datos)

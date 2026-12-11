@@ -289,7 +289,13 @@ def query(data: Query):
                 agente2_impl = simulador_agente_2
 
             # CTR-003: Backend registra el turno en POST /consulta; Agentes no envía registros.
+            cluster = getattr(current.agent, "cliente_cluster", None)
+            if cluster is not None:
+                cluster.reiniciar_uso()
             result = consultar_asistente(data.pregunta, current.agent, agente2=agente2_impl)
+            uso = cluster.uso() if cluster is not None else None
+            if uso:
+                result["uso_llm"] = uso      # tokens de esta consulta: el Backend los guarda en el registro
     finally:
         with lock:
             current.touched = time.monotonic()

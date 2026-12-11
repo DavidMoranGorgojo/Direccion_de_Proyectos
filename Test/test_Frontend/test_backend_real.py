@@ -174,7 +174,7 @@ class _ConexionEnMemoria:
                                 "codigo_error": codigo, "fuentes": fuentes, "timestamp": ahora})
             filas = []
         elif q.startswith("INSERT INTO aplicacion.registro_consulta"):
-            trace_id, usuario_id, conversacion_id, tipo, pregunta, estado, codigo_error, num_fuentes, chunk_ids, latencia_ms = params
+            trace_id, usuario_id, conversacion_id, tipo, pregunta, estado, codigo_error, num_fuentes, chunk_ids, latencia_ms = params[:10]  # el resto son los tokens
             db.registro.append({
                 "id": len(db.registro) + 1, "trace_id": trace_id, "usuario_id": usuario_id,
                 "conversacion_id": conversacion_id, "tipo": tipo, "pregunta": pregunta,
