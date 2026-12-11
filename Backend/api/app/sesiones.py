@@ -161,12 +161,13 @@ def _recientes(clave: tuple) -> int:
     return len(intentos)
 
 
-def _purgar() -> None:
-    """Quita las claves caducadas y, si aun así se pasa del tope, las más antiguas."""
+def _purgar(huecos: int) -> None:
+    """Quita las claves caducadas y, si aun así no caben `huecos` más, las más antiguas."""
     for clave in list(_fallos):
         _recientes(clave)
-    if len(_fallos) >= MAX_CLAVES:
-        for clave in sorted(_fallos, key=lambda c: _fallos[c][-1])[:len(_fallos) - MAX_CLAVES + 1]:
+    sobran = len(_fallos) + huecos - MAX_CLAVES
+    if sobran > 0:
+        for clave in sorted(_fallos, key=lambda c: _fallos[c][-1])[:sobran]:
             del _fallos[clave]
 
 
@@ -176,12 +177,13 @@ def _bloqueado(nombre: str, ip: str) -> bool:
 
 
 def _anotar_fallo(nombre: str, ip: str) -> None:
+    claves = ((nombre, ip), ("ip", ip))
     with _candado:
-        if len(_fallos) >= MAX_CLAVES:
-            _purgar()
+        if len(_fallos) + len(claves) > MAX_CLAVES:
+            _purgar(len(claves))
         ahora = time.monotonic()
-        _fallos[(nombre, ip)].append(ahora)
-        _fallos[("ip", ip)].append(ahora)
+        for clave in claves:
+            _fallos[clave].append(ahora)
 
 
 def _olvidar_fallos(nombre: str, ip: str) -> None:
