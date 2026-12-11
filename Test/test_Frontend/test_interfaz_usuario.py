@@ -187,6 +187,7 @@ class TestLoginWindowUI(unittest.TestCase):
 
         self.login.reset()
 
+        self.assertEqual(self.login.edit_user.text(), "")
         self.assertEqual(self.login.edit_pass.text(), "")
         self.assertEqual(self.login.error.text(), "")
         self.assertFalse(self.login.btn_show.isChecked())
