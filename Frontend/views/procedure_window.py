@@ -14,9 +14,12 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFram
                                QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 from models import parte as modelo
+from paths import icon
 from services import procedimientos
 
 ELIGE = "(elige)"
+UNIDADES = ("", "l/min", "bar", "°C", "A", "V", "% PWM", "Nm", "mm")
+_MARCA = Path(icon("check.svg")).as_posix()
 ESTILO = """
 QDialog, QScrollArea, QScrollArea > QWidget > QWidget { background: #171b25; border: none; }
 QLabel { background: transparent; }
@@ -30,7 +33,19 @@ QComboBox QAbstractItemView { background: #1e2330; selection-background-color: #
 QPushButton { background: #2b313c; border: 1px solid #3a4250; border-radius: 6px; padding: 6px 14px; }
 QPushButton:hover { background: #3a4250; }
 QPushButton:disabled { color: #7b8494; }
-"""
+QCheckBox::indicator { width: 16px; height: 16px; background: #ffffff; border: 1px solid #8a93a3; border-radius: 3px; }
+/* diálogo de exportar: sin esto la lista de carpetas es texto claro sobre blanco */
+QTreeView, QListView { background: #12151d; color: #e6e8ec; }
+QHeaderView::section { background: #212836; color: #e6e8ec; border: none; padding: 4px 8px; }
+""" + f'QCheckBox::indicator:checked {{ image: url("{_MARCA}"); }}\n'
+
+
+def medida_con_unidad(texto: str, unidad: str) -> str:
+    """«11» + «l/min» -> «11 l/min». Sin número no hay medida; la unidad no se repite."""
+    texto = texto.strip()
+    if not texto or not unidad or texto.endswith(unidad):
+        return texto
+    return f"{texto} {unidad}"
 
 
 def _etiqueta(texto: str, rol: str = "") -> QLabel:
@@ -55,6 +70,7 @@ def _boton(texto: str, accion) -> QPushButton:
 class FilaPaso:
     estado: QComboBox
     medida: QLineEdit
+    unidad: QComboBox
     observaciones: QLineEdit
 
 
@@ -222,13 +238,17 @@ class ProcedureWindow(QDialog):
             marco.setProperty("rol", "paso")
             caja = QVBoxLayout(marco)
             caja.addWidget(_etiqueta(paso.texto))
-            fila = FilaPaso(QComboBox(), QLineEdit(), QLineEdit())
+            fila = FilaPaso(QComboBox(), QLineEdit(), QComboBox(), QLineEdit())
             fila.estado.addItems(modelo.ESTADOS)
             fila.medida.setPlaceholderText("Medida")
+            fila.unidad.addItems(UNIDADES)
+            fila.unidad.setItemText(0, "unidad")
+            fila.unidad.setMinimumWidth(80)
             fila.observaciones.setPlaceholderText("Observaciones")
             campos = QHBoxLayout()
             campos.addWidget(fila.estado)
             campos.addWidget(fila.medida, 1)
+            campos.addWidget(fila.unidad)
             campos.addWidget(fila.observaciones, 2)
             caja.addLayout(campos)
             lay.addWidget(marco)
@@ -251,7 +271,8 @@ class ProcedureWindow(QDialog):
     def _recoger(self) -> None:
         for paso, fila in zip(self.parte.pasos, self.filas):
             paso.estado = fila.estado.currentText()
-            paso.medida = fila.medida.text()
+            unidad = UNIDADES[max(fila.unidad.currentIndex(), 0)]
+            paso.medida = medida_con_unidad(fila.medida.text(), unidad)
             paso.observaciones = fila.observaciones.text()
 
     def _finalizar(self) -> None:

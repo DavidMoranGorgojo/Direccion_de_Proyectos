@@ -1,5 +1,6 @@
 import sys
 
+from PySide6.QtCore import QLibraryInfo, QTranslator
 from PySide6.QtWidgets import QApplication
 
 from paths import STYLE_FILE
@@ -39,8 +40,16 @@ class App:
         self.login.show()
 
 
+def traducir(app: QApplication) -> None:
+    """Los diálogos propios de Qt (exportar, Sí/No...) salen en español."""
+    traductor = QTranslator(app)
+    if traductor.load("qtbase_es", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
+        app.installTranslator(traductor)
+
+
 def main() -> int:
     app = QApplication(sys.argv)
+    traducir(app)
     app.setStyleSheet(STYLE_FILE.read_text(encoding="utf-8"))
     flow = App(app)
     flow.start()
