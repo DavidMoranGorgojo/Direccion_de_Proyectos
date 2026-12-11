@@ -3,11 +3,13 @@
 import re
 from datetime import datetime
 
+from PySide6.QtCharts import (QBarCategoryAxis, QBarSet, QChart, QChartView, QPieSeries, QStackedBarSeries,
+                              QValueAxis)
 from PySide6.QtCore import QDate, Qt, Signal
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QBrush, QColor, QCursor, QPainter
 from PySide6.QtWidgets import (QAbstractItemView, QDateEdit, QDialog, QFrame, QHBoxLayout, QHeaderView,
                                QLabel, QPlainTextEdit, QPushButton, QSizePolicy, QTableWidget,
-                               QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+                               QTableWidgetItem, QTabWidget, QToolTip, QVBoxLayout, QWidget)
 
 from models.dates import parse
 from services import metricas
@@ -44,6 +46,36 @@ class _CeldaFecha(QTableWidgetItem):
 
     def __lt__(self, otra):
         return str(self.data(Qt.UserRole)) < str(otra.data(Qt.UserRole))
+
+
+# Un color por modelo, el mismo en las barras y en el queso.
+MODELOS = {"rapido": ("Modelo rápido", "#38bdf8"), "potente": ("Modelo potente", "#f59e0b")}
+FONDO_GRAFICA = "#151a21"
+
+
+def _miles(n: float) -> str:
+    return f"{n:,.0f}".replace(",", ".")
+
+
+def _porcentaje(parte: float, total: float) -> str:
+    return f"{100 * parte / total:.1f}".replace(".", ",")
+
+
+def _negrita(fuente):
+    fuente.setBold(True)
+    fuente.setPointSize(max(fuente.pointSize(), 11))
+    return fuente
+
+
+def _grafica(titulo: str) -> QChart:
+    grafica = QChart()
+    grafica.setTheme(QChart.ChartThemeDark)
+    grafica.setBackgroundBrush(QBrush(QColor(FONDO_GRAFICA)))
+    grafica.setTitle(titulo)
+    grafica.setTitleBrush(QBrush(QColor("#e6e8ec")))
+    grafica.legend().setAlignment(Qt.AlignBottom)
+    grafica.legend().setLabelColor(QColor("#e6e8ec"))
+    return grafica
 
 
 _CITA = re.compile(r"\s*\[HTM240-[^\]]*\]")        # [chunk_id…]: no dicen nada a quien lee el panel
@@ -111,6 +143,7 @@ class PanelMetricas(QDialog):
                                         ["Documento", "Versión", "Consultas que lo citan"], 0)
         self.t_sin = self._tabla(pestanas, "Sin respuesta", "tablaSinRespuesta",
                                  ["Fecha", "Estado", "Pregunta"], 2)
+        self._tokens(pestanas)
         self._negativas(pestanas)
         self._ordenable(self.t_dias, Qt.AscendingOrder)
         self._ordenable(self.t_sin, Qt.DescendingOrder)
@@ -179,6 +212,107 @@ class PanelMetricas(QDialog):
         orden = Qt.AscendingOrder if tabla.property("orden") else Qt.DescendingOrder
         tabla.horizontalHeader().setSortIndicator(0, orden)
         tabla.sortItems(0, orden)
+
+    def _tokens(self, pestanas: QTabWidget) -> None:
+        """Gasto de tokens: tarjetas, barras por día (un color por modelo) y el reparto en un queso."""
+        pagina = QWidget()
+        lay = QVBoxLayout(pagina)
+        cifras = QHBoxLayout()
+        self.tk_total = self._cifra(cifras, "Tokens gastados", "TokensTotal")
+        self.tk_media = self._cifra(cifras, "Media por consulta", "TokensMedia")
+        self.tk_dato = self._cifra(cifras, "Consultas con dato", "TokensDato")
+        for nombre in ("TokensTotal", "TokensMedia", "TokensDato"):
+            self._cajas[nombre].setProperty("nivel", "total")
+        lay.addLayout(cifras)
+        graficas = QHBoxLayout()
+        self.g_dia, self.g_queso = QChartView(), QChartView()
+        self.g_dia.setObjectName("graficaTokensDia")
+        self.g_queso.setObjectName("quesoTokens")
+        for vista in (self.g_dia, self.g_queso):
+            vista.setRenderHint(QPainter.Antialiasing)
+            vista.setBackgroundBrush(QBrush(QColor(FONDO_GRAFICA)))
+            vista.setFrameShape(QFrame.NoFrame)
+            vista.setMinimumHeight(220)
+        graficas.addWidget(self.g_dia, 3)
+        graficas.addWidget(self.g_queso, 2)
+        lay.addLayout(graficas, 1)
+        pestanas.addTab(pagina, "Uso de tokens")
+        self._pintar_tokens(None)
+
+    def _pintar_tokens(self, datos: dict | None, consultas: int = 0) -> None:
+        datos = datos or {}
+        por_dia = datos.get("por_dia", [])
+        total_modelo = {m: sum(datos.get(m, {}).values()) for m in MODELOS}
+        total = sum(total_modelo.values())
+        con_dato = datos.get("consultas_con_dato", 0)
+        self.tk_total[0].setText(_miles(total) if con_dato else "—")
+        self.tk_media[0].setText(_miles(total / con_dato) if con_dato else "—")
+        self.tk_dato[0].setText(f"{con_dato} de {consultas}" if con_dato else "—")
+        vacio = "Sin datos de tokens en este periodo"
+
+        barras = _grafica("Tokens por día" if por_dia else vacio)
+        if por_dia:
+            serie = QStackedBarSeries()
+            for modelo, (nombre, color) in MODELOS.items():
+                barra = QBarSet(nombre)
+                barra.setColor(QColor(color))
+                barra.setBorderColor(QColor(color))
+                barra.setLabelColor(QColor("#0b0d12"))
+                barra.append([float(x[f"{modelo}_entrada"] + x[f"{modelo}_salida"]) for x in por_dia])
+                serie.append(barra)
+            serie.hovered.connect(lambda dentro, i, barra, d=por_dia: self._tip_barra(dentro, i, barra, d))
+            barras.addSeries(serie)
+            eje_x = QBarCategoryAxis()
+            eje_x.append([_fecha(x["fecha"], "%d/%m") for x in por_dia])
+            eje_y = QValueAxis()
+            eje_y.setLabelFormat("%d")
+            eje_y.setTitleText("Tokens")
+            eje_y.setRange(0, max(sum(x[f"{m}_entrada"] + x[f"{m}_salida"] for m in MODELOS) for x in por_dia))
+            eje_y.applyNiceNumbers()
+            barras.addAxis(eje_x, Qt.AlignBottom)
+            barras.addAxis(eje_y, Qt.AlignLeft)
+            serie.attachAxis(eje_x)
+            serie.attachAxis(eje_y)
+        self.g_dia.setChart(barras)
+
+        queso = _grafica("Reparto entre modelos" if total else vacio)
+        if total:
+            serie = QPieSeries()
+            for modelo, (nombre, color) in MODELOS.items():
+                if total_modelo[modelo]:
+                    # el porcentaje va dentro del trozo y el nombre en la leyenda: así no se corta
+                    trozo = serie.append(nombre, float(total_modelo[modelo]))
+                    trozo.setBrush(QColor(color))
+                    trozo.setLabel(f"{_porcentaje(total_modelo[modelo], total)} %")
+                    trozo.setLabelVisible(True)
+                    trozo.setLabelColor(QColor("#0b0d12"))
+                    trozo.setLabelFont(_negrita(trozo.labelFont()))
+                    trozo.setLabelPosition(trozo.LabelPosition.LabelInsideHorizontal)
+                    trozo.hovered.connect(lambda dentro, m=modelo, d=datos: self._tip_queso(dentro, m, d))
+            queso.addSeries(serie)
+            for marcador, modelo in zip(queso.legend().markers(serie), (m for m in MODELOS if total_modelo[m])):
+                marcador.setLabel(MODELOS[modelo][0])      # la leyenda dice el modelo; el trozo, el porcentaje
+        self.g_queso.setChart(queso)
+
+    @staticmethod
+    def _tip_barra(dentro: bool, indice: int, barra: QBarSet, por_dia: list[dict]) -> None:
+        if not dentro:
+            QToolTip.hideText()
+            return
+        modelo = next(m for m, (nombre, _) in MODELOS.items() if nombre == barra.label())
+        x = por_dia[indice]
+        QToolTip.showText(QCursor.pos(), f"{barra.label()} · {_fecha(x['fecha'], '%d/%m/%Y')}\n"
+                                         f"Entrada: {_miles(x[modelo + '_entrada'])}\n"
+                                         f"Salida: {_miles(x[modelo + '_salida'])}")
+
+    @staticmethod
+    def _tip_queso(dentro: bool, modelo: str, datos: dict) -> None:
+        if not dentro:
+            QToolTip.hideText()
+            return
+        uso = datos[modelo]
+        QToolTip.showText(QCursor.pos(), f"{MODELOS[modelo][0]}\nEntrada: {_miles(uso['entrada'])}\n"
+                                         f"Salida: {_miles(uso['salida'])}")
 
     def _negativas(self, pestanas: QTabWidget) -> None:
         """Valoraciones 👎: la lista y, debajo, el texto completo de la que se elija."""
@@ -286,6 +420,7 @@ class PanelMetricas(QDialog):
             (_fecha(x["creado_en"], "%d/%m/%Y %H:%M"), ESTADOS.get(x["estado"], x["estado"]), x["pregunta"])
             for x in d["sin_respuesta"]], [x["creado_en"] for x in d["sin_respuesta"]])
         self._ordenar(self.t_sin)
+        self._pintar_tokens(d.get("tokens"), total)
         negativas = d.get("negativas", [])
         self.t_neg.clearSelection()
         self._rellenar(self.t_neg, [(_fecha(x["creado_en"], "%d/%m/%Y %H:%M"), x["pregunta"], x["motivo"] or "—")
@@ -302,4 +437,5 @@ class PanelMetricas(QDialog):
         self._pintar_cifras()
         for tabla in (self.t_estados, self.t_dias, self.t_documentos, self.t_sin, self.t_neg):
             tabla.setRowCount(0)
+        self._pintar_tokens(None)
         self.detalle_neg.clear()

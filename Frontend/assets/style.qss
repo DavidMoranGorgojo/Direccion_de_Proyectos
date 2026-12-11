@@ -185,7 +185,8 @@ QFrame[rol="cifra"][nivel="mal"] { background: #4a1d22; border: 1px solid #fca5a
 QFrame[rol="cifra"][nivel="mal"] QFrame[rol="valor"] { background: #6e2b33; border: none; }
 QFrame[rol="cifra"][nivel="neutro"] { background: #1e2330; border: 1px solid #e6e8ec; }
 QFrame[rol="cifra"][nivel="neutro"] QFrame[rol="valor"] { background: #2b313c; border: none; }
-QLabel#valorTotal, QLabel#valorMediana, QLabel#valorP95, QLabel#valorUtiles { font-size: 24px; font-weight: 700; }
+QLabel#valorTotal, QLabel#valorMediana, QLabel#valorP95, QLabel#valorUtiles,
+QLabel#valorTokensTotal, QLabel#valorTokensMedia, QLabel#valorTokensDato { font-size: 24px; font-weight: 700; }
 QDialog#panelMetricas QDateEdit, QDialog#panelMetricas QTableWidget, QDialog#panelMetricas QTabWidget::pane,
 QDialog#panelMetricas QPlainTextEdit {
     background: #151a21; border: 1px solid #2a303b;

@@ -37,6 +37,12 @@ DATOS = {
     "documentos": [{"documento": "HTM240-MNT-001", "version": "1.1", "citas": 3}],
     "sin_respuesta": [{"creado_en": "2026-12-01T10:00:00Z", "pregunta": "<b>¿Par de apriete?</b>",
                        "estado": "sin_evidencia", "codigo_error": ""}],
+    "tokens": {"consultas_con_dato": 2, "rapido": {"entrada": 300, "salida": 30},
+               "potente": {"entrada": 900, "salida": 120},
+               "por_dia": [{"fecha": "2026-12-01", "rapido_entrada": 100, "rapido_salida": 10,
+                            "potente_entrada": 300, "potente_salida": 40},
+                           {"fecha": "2026-12-02", "rapido_entrada": 200, "rapido_salida": 20,
+                            "potente_entrada": 600, "potente_salida": 80}]},
     "negativas": [{"creado_en": "2026-12-01T11:00:00Z", "pregunta": "¿Par?", "motivo": "incompleta",
                    "respuesta": "Aprieta [HTM240-PRC-001@1.0_a_01_ab] bien."},
                   {"creado_en": "2026-12-02T11:00:00Z", "pregunta": "¿Otra?", "motivo": "", "respuesta": "No."}],
@@ -140,6 +146,24 @@ GUION = textwrap.dedent("""
     for trozo in ("¿Par?", "incompleta", "Aprieta bien."):
         assert trozo in texto_detalle, texto_detalle
     assert "HTM240-PRC-001" not in texto_detalle
+
+    from PySide6.QtCharts import QBarCategoryAxis, QChartView, QPieSeries, QStackedBarSeries
+    assert texto("valorTokensTotal") == "1.350", texto("valorTokensTotal")
+    assert texto("valorTokensMedia") == "675" and texto("valorTokensDato") == "2 de 4", (
+        texto("valorTokensMedia"), texto("valorTokensDato"))
+    barras = panel.findChild(QChartView, "graficaTokensDia").chart()
+    serie = [s for s in barras.series() if isinstance(s, QStackedBarSeries)][0]
+    sets = {b.label(): [b.at(i) for i in range(b.count())] for b in serie.barSets()}
+    assert sets == {"Modelo rápido": [110.0, 220.0], "Modelo potente": [340.0, 680.0]}, sets
+    eje = [a for a in barras.axes() if isinstance(a, QBarCategoryAxis)][0]
+    assert eje.categories() == ["01/12", "02/12"], eje.categories()
+    queso = panel.findChild(QChartView, "quesoTokens").chart().series()[0]
+    assert isinstance(queso, QPieSeries)
+    assert [(r.label(), r.value()) for r in queso.slices()] == [
+        ("24,4 %", 330.0), ("75,6 %", 1020.0)], [(r.label(), r.value()) for r in queso.slices()]
+    nombres = [m.label() for m in panel.findChild(QChartView, "quesoTokens").chart().legend().markers(queso)]
+    assert nombres == ["Modelo rápido", "Modelo potente"], nombres
+    assert all(r.isLabelVisible() for r in queso.slices())
 
     boton = panel.findChild(QPushButton, "btnActualizarMetricas")
     desde, hasta = panel.desde, panel.hasta
