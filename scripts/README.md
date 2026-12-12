@@ -43,3 +43,9 @@ Este directorio contiene herramientas de línea de comandos para la evaluación 
 
 - **`probar_flujo_completo.py`**:
   Prueba del flujo integrado en modo local / Ollama.
+
+- **`validar_agente2.py`**:
+  Validación local del Agente 2 integrado con el Agente 1, sin modelos reales.
+
+- **`benchmark_estudio_modelos.py`**:
+  Comparativa de modelos LLM (memoria, latencia y calidad de las respuestas).

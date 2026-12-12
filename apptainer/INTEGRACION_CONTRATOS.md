@@ -71,6 +71,12 @@ Los errores CTR-002 usan `{"codigo", "mensaje", ...}`: 400 `peticion_invalida` (
 - `/agentes/salud` comprueba el proveedor configurado sin generar texto: con `LLM_PROVIDER=legio`, clave + túnel + `GET {LLM_BASE_URL}/models`; con Ollama, `GET {OLLAMA_URL}/models`. Con el Agente 2 real añade índice y catálogos, y la inferencia BGE-M3/reranker solo hasta que funcione una vez por proceso. Cualquier fallo devuelve 503, que es lo único que mira Backend `/ready`.
 - Timeouts: Frontend `ARSOFT_TIMEOUT_S=240` > Backend `ARSOFT_AGENT_TIMEOUT_SECONDS=210` > presupuesto LLM del turno de Agente 1 (`LLM_TIMEOUT_S` con Legio, si no `OLLAMA_TIMEOUT_S`; 150 por defecto) + recuperación del Agente 2 (hasta ~40 s en CPU). `start-all.sh` avisa si presupuesto + 60 s no cabe en el timeout del Backend.
 
+## Cambios sobre los contratos (pendientes de comentar con Dirección)
+
+- **CTR-001:** `POST /valoracion` admite `motivo` (opcional, hasta 1000 caracteres, solo en votos negativos). Compatible hacia atrás.
+- **CTR-003:** `registro_consulta` guarda además los tokens por rol, que Agentes envía en `uso_llm` dentro de la respuesta interna de `/agentes/consulta`.
+- **Sin contrato CTR:** `/documentos`, `/procedimientos`, `/incidencias`, `/metricas` y `/usuarios`. Descritas en [`Backend/readme.md`](../Backend/readme.md).
+
 ## Estado de rutas
 
 Las rutas de login, consulta, chats e historial, valoración, registro y conocimiento están montadas. La interfaz web mínima se sirve desde el mismo Backend en `/`; el cliente PySide6 existente no se elimina.

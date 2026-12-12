@@ -4,7 +4,7 @@ Estructura según el diseño «Arquitectura del backend» (§7.3). PostgreSQL + 
 
 | Carpeta | Contenido |
 |---|---|
-| `api/` | FastAPI: pasarela hacia Agentes, login, historial, registro, valoración, búsquedas para Agentes y la interfaz web (`api/app/web_client.html`). |
+| `api/` | FastAPI: pasarela hacia Agentes, login, historial, registro, valoración, incidencias, métricas, usuarios, documentos, procedimientos, búsquedas para Agentes y la interfaz web (`api/app/web_client.html`). |
 | `db/init/` | `01_conocimiento.sql`: esquema único e idempotente para `conocimiento` y `aplicacion`, con embeddings `vector(1024)`. |
 | `ingesta/` | PDF → fragmentos con metadatos y embeddings bge-m3 → pgvector. Ver [`ingesta/README.md`](ingesta/README.md). |
 | `apptainer/` | Definiciones de las imágenes `postgres.def`, `backend.def` e `ingesta.def`. |
@@ -106,6 +106,12 @@ Los errores de las rutas de usuario tienen el formato `{"codigo_error", "mensaje
 | `GET /chats/{conversacion_id}?limit=N` | Agentes | servicio (solo lectura) | CTR-007 |
 | `GET /consultas/mias` | Usuario | sesión | CTR-003 |
 | `GET /consultas` | Administrador | sesión con rol `admin` | CTR-003 |
+| `GET /documentos/{codigo}?obsoleto&version` | Frontend (visor de fuentes) | sesión | — |
+| `GET /procedimientos` · `GET /procedimientos/{codigo}` | Frontend (modo guiado) | sesión | — |
+| `POST` · `GET /incidencias`, `GET /incidencias/referencias` | Frontend | sesión | — |
+| `GET` · `PATCH /incidencias/{id}` | Frontend | sesión (las que lleva; `admin`, todas) | — |
+| `GET /metricas?desde&hasta` | Frontend | sesión con rol `admin` | — |
+| `GET` · `POST /usuarios`, `POST /usuarios/{id}/baja` | Frontend | sesión con rol `admin` | — |
 | `GET /conocimiento/info` | Agentes | servicio | CTR-002 |
 | `POST /conocimiento/vectorial` | Agentes | servicio | CTR-002 |
 | `POST /conocimiento/lexica` | Agentes | servicio | CTR-002 |
@@ -152,7 +158,7 @@ apptainer exec instance://arsoft-api python -m app.usuarios_prueba --desarrollo
   - Errores HTTP del propio Backend: 401 `sesion_caducada` · 403 `acceso_denegado` (usuario desactivado) · 404 `conversacion_no_encontrada` (chat de otro usuario; no se reenvía a Agentes) · 429 `demasiadas_consultas` (lleva `Retry-After`) · 500 `error_interno` (sin detalles; van al log).
   - Los fallos de Agentes (caído, token rechazado o tiempo agotado) llegan como HTTP 200 con `estado: "error"` y `codigo_error` (`servicio_no_disponible`, `tiempo_agotado`). Las respuestas inválidas, o las fuentes sin documento, sección y página positiva, se convierten en `error_verificacion` sin mostrar texto no verificado.
   - Cada turno se guarda en el historial y en el registro. Si la base falla al guardar, la respuesta se entrega igual. El acceso a PostgreSQL va en un hilo aparte (`run_in_threadpool`) para no bloquear el event loop.
-- **CTR-001** `POST /valoracion` `{"trace_id", "util"}` guarda si una respuesta fue útil. `util` tiene que ser `true` o `false`; no se admiten `1`, `"true"` ni `null`.
+- **CTR-001** `POST /valoracion` `{"trace_id", "util", "motivo"?}` guarda si una respuesta fue útil. `util` tiene que ser `true` o `false`; no se admiten `1`, `"true"` ni `null`. `motivo` es opcional (hasta 1000 caracteres) y solo se guarda en un voto negativo, junto con una copia de la respuesta. El Frontend deja votar una sola vez.
   - 200 `{"trace_id", "util"}`. Hay una valoración por usuario y respuesta: valorar otra vez actualiza `util` y `actualizado_en`.
   - Solo se valoran respuestas propias con estado `respuesta` que consten en el registro. Si no es así, devuelve 404 `respuesta_no_encontrada`, sin revelar si existe.
   - 401 · 403 · 422 `entrada_invalida` · 429 `demasiadas_valoraciones` (no gasta el cupo de consultas) · 500 · 503 `servicio_no_disponible`.
@@ -160,13 +166,26 @@ apptainer exec instance://arsoft-api python -m app.usuarios_prueba --desarrollo
   - También `GET`, `PATCH {"titulo"}` y `DELETE /chats/{conversacion_id}`. Al borrar se pide a Agentes que olvide la conversación.
   - Cada usuario solo ve los suyos; un chat ajeno da 404.
 - **CTR-007** Agentes lee una conversación con el token de servicio en `GET /chats/{conversacion_id}?limit=N` (los N últimos mensajes, en orden). Lo usa `Agents/agente1/cliente_backend.py` (`obtener_historial`). Con el token de servicio solo se lee: no se lista, no se modifica, no se borra y no vale como sesión en `/consulta`.
-- **CTR-003** `GET /consultas/mias` y `GET /consultas` (solo admin; filtros `usuario_id`, `tipo`, `estado`, `desde` y `hasta`). Guarda el `trace_id`, la pregunta, el estado, el código de error, los `chunk_id` citados y la latencia.
+- **CTR-003** `GET /consultas/mias` y `GET /consultas` (solo admin; filtros `usuario_id`, `tipo`, `estado`, `desde` y `hasta`). Guarda el `trace_id`, la pregunta, el estado, el código de error, los `chunk_id` citados, la latencia y, con el clúster, los tokens de entrada y salida de cada rol (`tokens_rapido_*` y `tokens_potente_*`; nulos si no se midieron). Llegan de Agentes en `uso_llm`, que no se devuelve al cliente.
 - **CTR-002** Las búsquedas para Agentes (`/conocimiento/*` y `/catalogos/*`) exigen el token de servicio. La vectorial espera vectores de bge-m3 de 1024 dimensiones calculados con el prefijo `query:` (la indexación usa `passage:`).
+
+## Funciones sin contrato CTR
+
+Los errores siguen el formato `{"codigo_error", "mensaje"}`.
+
+- **Documentos** (`api/app/documentos.py`): sirve los PDF de `ARSOFT_MANUALES_DIR`, montado en solo lectura. El cliente da el código del documento, nunca una ruta. 404 `documento_no_disponible`.
+- **Procedimientos** (`procedimientos.py`): reconstruye los PRC vigentes desde el índice activo, con el texto literal y sin modelo de lenguaje. Si falta una sección de seguridad o un paso responde 503 `procedimiento_incompleto`.
+- **Incidencias** (`incidencias.py`): `POST` escala un chat propio y copia la conversación (borrar el chat no borra la incidencia; como mucho una sin resolver por chat). Para resolverla hacen falta causa y solución, y la resuelve quien la lleva. Ver [`docs/INCIDENCIAS.md`](../docs/INCIDENCIAS.md).
+- **Métricas** (`metricas.py`): agregados del registro y de las valoraciones, incluidos `tokens` y `negativas` (sin el nombre de quien votó). Los días son los de `ARSOFT_ZONA_HORARIA` (`Europe/Madrid` por defecto); `start-local.sh` no pasa esa variable al contenedor. Ver [`docs/PANEL_METRICAS.md`](../docs/PANEL_METRICAS.md).
+- **Usuarios** (`usuarios.py`): alta (contraseña de 8 caracteres como mínimo) y baja. La baja desactiva la cuenta, no borra nada y no se puede deshacer desde la aplicación. Nadie puede darse de baja a sí mismo y, con incidencias sin resolver, hay que indicar `reasignar_a`.
+
+Las tablas y columnas nuevas (`aplicacion.incidencia`, `aplicacion.valoracion` y los tokens de `registro_consulta`) están en `db/init/01_conocimiento.sql`, que `start-local.sh` reaplica en cada arranque.
 
 ## Pruebas
 
 - `Test/test_Backend/test_usuarios_historial_registro.py`: login, historial, CTR-007, registro y errores.
 - `Test/test_Backend/test_valoracion.py`: `POST /valoracion`.
+- `test_documentos.py`, `test_procedimientos.py`, `test_incidencias.py`, `test_metricas.py`, `test_uso_tokens.py` y `test_usuarios_admin.py` (en `Test/test_Backend/`): las funciones del apartado anterior.
 - `Test/test_Backend/test_contrato_ctr002_real.py`: CTR-002 contra el Backend real (arrancado con `start-all.sh` y con el índice cargado). Solo usa la biblioteca estándar: `python3 -m unittest Test.test_Backend.test_contrato_ctr002_real -v`. Se omite si el Backend no responde.
 - `Test/test_Backend/test_integracion_agentes.py`: de principio a fin, con el Backend, el servicio real de Agentes y el cliente real de Frontend. Solo se sustituyen el LLM y los modelos bge-m3 y reranker. Con el Agente 2 real comprueba además la pregunta trampa. Necesita PySide6.
 - `apptainer/probar-servidor-real.sh`: comprueba un servidor ya desplegado (`ARSOFT_API_URL=… bash apptainer/probar-servidor-real.sh [usuario] [contraseña]`).

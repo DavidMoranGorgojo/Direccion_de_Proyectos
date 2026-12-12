@@ -51,6 +51,8 @@ La [guía de Apptainer](../../apptainer/README.md) describe el arranque de Postg
 >
 > La imagen se ejecuta con `--cleanenv` y solo recibe `DATABASE_URL`. `EMBEDDING_MODEL`, `EMBEDDING_PREFIX` y `MAX_TOKENS_CHUNK` no se pueden cambiar con Apptainer: usan los valores por defecto de `config.py`.
 
+`apptainer/start-all.sh` carga el índice con `--cargar --incluir-sustituidos`: en el sistema arrancado así, los documentos sustituidos están indexados y marcados como obsoletos.
+
 ## Salidas
 
 En la carpeta `--salida`:

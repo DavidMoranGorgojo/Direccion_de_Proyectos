@@ -23,10 +23,23 @@ Repositorio de ARSOFT: asistente técnico conversacional sobre la documentación
 
 | Carpeta | Servicio |
 |---|---|
-| `Frontend/` | Aplicación de escritorio PySide6 (login, chat, historial). Ver [`Frontend/readme.md`](Frontend/readme.md). |
-| `Backend/` | FastAPI (login, historial, consulta, registro), PostgreSQL con pgvector e ingesta. Ver [`Backend/readme.md`](Backend/readme.md). |
-| `Agents/` | Agentes (RAG con Ollama) y su adaptador HTTP. Ver [`Agents/README.md`](Agents/README.md). |
+| `Frontend/` | Aplicación de escritorio PySide6 (chat y herramientas de taller). Ver [`Frontend/readme.md`](Frontend/readme.md). |
+| `Backend/` | FastAPI (login, chats, consulta, registro, incidencias, métricas, usuarios y documentos), PostgreSQL con pgvector e ingesta. Ver [`Backend/readme.md`](Backend/readme.md). |
+| `Agents/` | Agentes (RAG con Ollama o con el clúster Legio) y su adaptador HTTP. Ver [`Agents/README.md`](Agents/README.md). |
 | `apptainer/` | Imágenes, scripts de arranque y empaquetado. Ver [`apptainer/README.md`](apptainer/README.md). |
+
+## Qué hace la aplicación
+
+| Función | Quién | Documento |
+|---|---|---|
+| Chat con respuestas citadas, historial, entrada por voz y valoración 👍/👎 (voto fijo, motivo opcional en 👎) | todos | [`Frontend/readme.md`](Frontend/readme.md) |
+| Distintivo de criticidad en las respuestas | todos | [`docs/CRITICIDAD.md`](docs/CRITICIDAD.md) |
+| Visor de fuentes (el PDF con las frases subrayadas) | todos | [`docs/VISOR_FUENTES.md`](docs/VISOR_FUENTES.md) |
+| Modo guiado de procedimientos y parte de intervención (PDF o texto) | todos | [`docs/MODO_GUIADO.md`](docs/MODO_GUIADO.md) |
+| Vehículo simulado (demostración: no hay coche conectado) | todos | [`docs/VEHICULO_SIMULADO.md`](docs/VEHICULO_SIMULADO.md) |
+| Escalado a especialista e histórico de incidencias | todos | [`docs/INCIDENCIAS.md`](docs/INCIDENCIAS.md) |
+| Panel de métricas, uso de tokens y valoraciones negativas | `admin` | [`docs/PANEL_METRICAS.md`](docs/PANEL_METRICAS.md) |
+| Alta y baja (desactivación) de usuarios | `admin` | [`Backend/readme.md`](Backend/readme.md) |
 
 ## Arranque oficial (único camino): Apptainer
 
@@ -63,6 +76,11 @@ El módulo `Agents/` contiene el Asistente Técnico completo:
   ```
   Detalles completos de configuración y variables de entorno en [`Agents/README.md`](Agents/README.md) y [`INFORME_BENCHMARK_CJ02.md`](INFORME_BENCHMARK_CJ02.md).
 
+## Resultados de las pruebas
+
+- **Automatizadas (12-12-2026, Windows, Python 3.12, sin base de datos de pruebas):** `pytest Test/test_Agents Test/test_Frontend Test/test_Backend Agents/Agent_2/tests/unit` → 1577 passed, 145 skipped.
+- **Calidad de las respuestas (CJ-02 y tandas a mano):** ver [`Agents/README.md`](Agents/README.md).
+
 ## Modos del Frontend
 
 - **Simulado (demo):** sin `ARSOFT_API_URL`. Respuestas de ejemplo; no necesita Backend ni Agentes. Usuario `demo` / `demo1234`.
@@ -90,7 +108,7 @@ bash apptainer/start-all.sh
 
 El primer arranque crea credenciales locales seguras, construye las imágenes que falten y levanta PostgreSQL con pgvector, Backend, Agentes y Frontend. Si hay PDF en data/manuales (o en ARSOFT_MANUALES_DIR), ejecuta la ingesta; si no, la omite y avisa. También prepara usuarios de desarrollo (usuario1 / usuario123) para probar login e historial. Cierra la ventana o pulsa Ctrl+C para detener las instancias que inició el comando.
 
-Ollama y el modelo conversacional son necesarios para probar respuestas del asistente; los PDF son necesarios para probar recuperación RAG. La interfaz, el login y el historial se pueden comprobar sin ellos.
+Un modelo conversacional (Ollama, o el clúster Legio por túnel SSH) es necesario para probar respuestas del asistente; los PDF son necesarios para probar recuperación RAG. La interfaz, el login y el historial se pueden comprobar sin ellos.
 
 ## Paquete del Frontend
 

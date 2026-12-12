@@ -11,14 +11,29 @@ El cliente de escritorio se mantiene. Para el requisito de acceso web sencillo y
 | Carpeta / Archivo | Descripción |
 |---|---|
 | `config.py` | **Único sitio de configuración**: modo, URL del Backend, rutas, tiempo máximo y opciones de prueba (ver sección 3). |
-| `components/` | Componentes visuales reutilizables: burbujas de chat (`chat_message.py`), tarjetas de citas/fuentes (`source_card.py`), elementos de la lista de conversaciones (`conversation_item.py`). |
-| `models/` | Modelos de datos del dominio: `Conversation`, `Message`, `Response` (CTR-001), `Source` (citas documentales) y formateo de fechas (`dates.py`). |
-| `services/` | Servicios de comunicación: cliente HTTP y simulador (`api.py`), autenticación (`auth.py`) y estado de sesión en memoria (`session.py`). |
+| `components/` | Componentes visuales reutilizables: burbujas de chat (`chat_message.py`), tarjetas de fuentes (`source_card.py`), lista de conversaciones (`conversation_item.py`), distintivo de criticidad (`criticality_banner.py`) y ondas de voz (`ondas.py`). |
+| `models/` | Modelos del dominio: `Conversation`, `Message`, `Response` (CTR-001), `Source`, fechas (`dates.py`), reglas de criticidad (`criticality.py`), parte de intervención (`parte.py`) y vehículo simulado (`vehicle_sim.py`). |
+| `services/` | Comunicación y lógica: cliente HTTP y simulador (`api.py`), autenticación (`auth.py`), sesión (`session.py`), voz (`speech.py`), documentos y subrayado (`documentos.py`, `resaltado.py`), `procedimientos.py`, `incidencias.py`, `metricas.py` y `usuarios.py`. |
 | `ui/` | Archivos XML de diseño de Qt Designer (`login_window.ui`, `main_window.ui`). |
-| `views/` | Controladores de ventanas: pantalla de login (`login_window.py`) y pantalla principal de chat (`main_window.py`). |
+| `views/` | Ventanas: login y chat (`login_window.py`, `main_window.py`), modo guiado (`modo_guiado.py`, `procedure_window.py`), incidencias (`incidencias.py`, `incidencias_chat.py`), métricas (`metricas_acceso.py`, `metricas_window.py`), usuarios, vehículo simulado (`vehicle_panel.py`) y visor de fuentes (`visor_fuentes.py`). |
 | `assets/` | Estilos CSS/QSS (`style.qss`), iconos vectoriales SVG e imágenes corporativas. |
 | `apptainer/` | Definición del contenedor del Frontend (`frontend.def`). Empaquetado en la sección 7. |
 | `main.py` | Punto de entrada de la aplicación que gestiona el ciclo de vida login → chat → logout. |
+
+### 1.1. Funciones
+
+| Función | Cómo se usa | Necesita Backend |
+|---|---|---|
+| Valoración 👍/👎 | Bajo cada respuesta. El voto queda fijo; al votar 👎 se puede escribir un motivo (opcional). | sí |
+| Distintivo de criticidad | Aparece solo cuando hay un dato documentado. Que no salga no significa que no sea urgente. [Detalle](../docs/CRITICIDAD.md). | no |
+| Visor de fuentes | Botón «Ver» de cada fuente: abre el PDF con las frases usadas subrayadas. [Detalle](../docs/VISOR_FUENTES.md). | sí |
+| Modo guiado y parte | Botón «Modo guiado»: procedimientos con su texto literal, pasos marcables, medidas y observaciones. El parte se exporta a PDF (ficha con tablas, Arial) o a texto. [Detalle](../docs/MODO_GUIADO.md). | sí |
+| Vehículo simulado | Botón «Vehículo simulado»: demostración con lecturas inventadas que envía el caso al chat. [Detalle](../docs/VEHICULO_SIMULADO.md). | no (la respuesta sí) |
+| Incidencias | «Escalar a especialista» registra el chat (no avisa a nadie); «Incidencias» abre el histórico. La resuelve quien la lleva. [Detalle](../docs/INCIDENCIAS.md). | sí |
+| Panel de métricas (`admin`) | Botón «Panel de métricas»: consultas, tiempos, valoraciones, uso de tokens y valoraciones negativas. [Detalle](../docs/PANEL_METRICAS.md). | sí |
+| Usuarios (`admin`) | Botón «Usuarios»: alta y baja. La baja desactiva la cuenta; si tiene incidencias sin resolver, hay que elegir quién las lleva. | sí |
+
+La aplicación arranca maximizada. El modo simulado solo imita login, consulta, historial y valoración.
 
 ---
 
@@ -113,6 +128,7 @@ Toda la configuración se lee en `Frontend/config.py`. Cada valor se toma, por o
 | `ARSOFT_TIMEOUT_S` | `60` | Tiempo máximo de cada petición, en segundos. Un valor no válido usa 60. |
 | `ARSOFT_ALLOW_HTTP` | `0` | `1` permite `http://` hacia servidores no locales (solo pruebas). |
 | `ARSOFT_MOCK_EMPTY_HISTORY` | `0` | `1` hace que el simulador devuelva el historial vacío. |
+| `ARSOFT_PARTES_DIR` | `~/ARSOFT/partes` | Carpeta que se propone al exportar un parte de intervención. |
 
 ---
 
@@ -145,7 +161,9 @@ Las pruebas unitarias y de integración del Frontend se ubican en `Test/test_Fro
   - Consulta CTR-001: comunicación completa cliente -> Backend -> Agentes, validación de todos los estados (`respuesta`, `aclaracion`, `fuera_de_ambito`, `sin_evidencia`, `error`), gestión de errores 401, 403, 429, 500 y 503.
   - Pruebas end-to-end de principio a fin activables con la variable `ARSOFT_E2E_URL`.
 
-**Alcance pendiente:** no se ha validado en la interfaz gráfica una respuesta correcta generada por un LLM real. Las pruebas locales contra Backend sustituyen PostgreSQL y el transporte de Agentes; las pruebas end-to-end opcionales requieren un despliegue configurado con `ARSOFT_E2E_URL` y no equivalen a una validación visual de la GUI.
+- **Funciones de taller y administración:** criticidad (`test_criticidad.py`), visor y subrayado (`test_visor_fuentes_ui.py`, `test_resaltado.py`, `test_documentos_cliente.py`), modo guiado (`test_modo_guiado*.py`), vehículo simulado (`test_vehiculo_simulado.py`), incidencias (`test_incidencias*.py`), panel de métricas (`test_panel_metricas*.py`), usuarios (`test_usuarios_ui.py`) y valoración (`test_valoracion.py`).
+
+**Alcance:** las pruebas locales contra Backend sustituyen PostgreSQL y el transporte de Agentes; las pruebas end-to-end opcionales requieren un despliegue configurado con `ARSOFT_E2E_URL` y no equivalen a una validación visual de la interfaz, que se hace a mano.
 
 Además se dispone de:
 * **Lista de comprobación manual**: [`CHECKLIST_MANUAL.md`](CHECKLIST_MANUAL.md) con el protocolo para verificación manual de toda la interfaz.
@@ -191,7 +209,7 @@ Valores por defecto de `config.py`; si cambian, basta con modificarlos en `.env`
 | CTR-005 Login | `POST /auth/login` (`ARSOFT_LOGIN_PATH`) | Confirmada. Cuerpo `{"usuario", "contrasena"}`; devuelve `token`. |
 | CTR-001 Consulta | `POST /consulta` (`ARSOFT_CONSULTA_PATH`) | Confirmada. `/agentes/consulta` es la ruta interna Backend → Agentes; el Frontend no la usa. |
 | CTR-006 Historial | `GET /chats` (`ARSOFT_HISTORIAL_PATH`), `PATCH /chats/{id}`, `DELETE /chats/{id}` | Confirmadas. Frontend lista, renombra y elimina chats propios. `GET /chats` va paginado (`limit` máximo 200 y `offset`): el Frontend pide páginas de 200 hasta cubrir `total` (número de chats del usuario). |
-| CTR-001 Valoración | `POST /valoracion` (`ARSOFT_VALORACION_PATH`) | Confirmada en Backend. Cuerpo `{"trace_id", "util"}` (`util` es `true` o `false`); devuelve `{"trace_id", "util"}`. |
+| CTR-001 Valoración | `POST /valoracion` (`ARSOFT_VALORACION_PATH`) | Confirmada en Backend. Cuerpo `{"trace_id", "util", "motivo"?}` (`util` es `true` o `false`; `motivo`, opcional y solo para 👎); devuelve `{"trace_id", "util"}`. |
 
 - **`conversacion_id`:** la primera pregunta de un chat nuevo lleva `conversacion_id` vacío; el Backend genera el ID y lo devuelve en la respuesta, y el Frontend lo reutiliza (`Conversation.server_id`). Un chat cargado del historial se continúa con su propio `conversacion_id`. El UUID local de `Conversation.id` solo identifica el chat en la interfaz.
 - **Agentes:** `Agente1` conserva ese identificador y su memoria entre turnos. La respuesta de CTR-001 trae `trace_id`, `estado`, `texto`, `fuentes` y `codigo_error`; los fallos controlados de Agentes llegan como HTTP 200 con `estado: "error"`.
@@ -209,7 +227,7 @@ Valores por defecto de `config.py`; si cambian, basta con modificarlos en `.env`
 
   Comprobado contra el Backend real en `Test/test_Frontend/test_conexion_real.py` (requiere `ARSOFT_TEST_DATABASE_URL`).
 
-- **Valoración de respuestas:** cada respuesta del asistente con estado `respuesta` y `trace_id` muestra los botones 👍 y 👎 (el Backend rechaza con 404 cualquier otro estado, así que en el resto no aparecen). Se puede cambiar la valoración pulsando el otro botón. La valoración se guarda **solo en memoria** mientras la aplicación está abierta: `GET /chats` no la devuelve, así que al recargar el historial los botones salen sin marcar. Si el envío falla, el botón vuelve a su valor anterior y aparece un texto discreto bajo la respuesta; si la sesión ha caducado se muestra el aviso y se vuelve al login.
+- **Valoración de respuestas:** cada respuesta del asistente con estado `respuesta` y `trace_id` muestra los botones 👍 y 👎 (el Backend rechaza con 404 cualquier otro estado, así que en el resto no aparecen). Cada respuesta se vota una sola vez: tras el voto los botones quedan bloqueados. Al votar 👎 se pide un motivo opcional (el voto cuenta aunque se cierre el cuadro). En la aplicación la marca se guarda **solo en memoria** mientras la aplicación está abierta: `GET /chats` no la devuelve, así que al recargar el historial los botones salen sin marcar. Si el envío falla, el botón vuelve a su valor anterior y aparece un texto discreto bajo la respuesta; si la sesión ha caducado se muestra el aviso y se vuelve al login.
 
   | HTTP de `/valoracion` | Qué muestra el Frontend |
   |---|---|
@@ -257,7 +275,7 @@ bash apptainer/run-frontend.sh                  # demo simulada
 ARSOFT_API_URL=http://127.0.0.1:8000 bash apptainer/run-frontend.sh   # modo real
 ```
 
-`run-frontend.sh` pasa al contenedor solo las variables de la sección 3 (`ARSOFT_MODO`, `ARSOFT_API_URL`, rutas, `ARSOFT_TIMEOUT_S`, `ARSOFT_ALLOW_HTTP`, `ARSOFT_MOCK_EMPTY_HISTORY`).
+`run-frontend.sh` pasa al contenedor solo las variables de la sección 3 (`ARSOFT_MODO`, `ARSOFT_API_URL`, rutas, `ARSOFT_TIMEOUT_S`, `ARSOFT_ALLOW_HTTP`, `ARSOFT_MOCK_EMPTY_HISTORY`). `ARSOFT_VALORACION_PATH` y `ARSOFT_PARTES_DIR` no se pasan: dentro del contenedor se usan sus valores por defecto. La imagen incluye `fonts-liberation` para que el parte en PDF salga en Arial.
 
 **Paquete final.** `bash apptainer/package-frontend.sh` crea `dist/arsoft-frontend-<versión>.tar.gz` con `frontend.sif`, `run-frontend.sh`, `verificar.sh`, `SHA256SUMS` y `LEEME.txt`. En la máquina de destino basta con Apptainer y sesión gráfica:
 

@@ -370,21 +370,21 @@ modelos ni Backend.
 ```powershell
 # Todo lo del Agente 2 y del Agente 1 sin modelos
 $env:PYTHONPATH = "shared;Backend/api;."
-python -m pytest Test/test_Models Test/test_Agents Test/test_Performance -q
+python -m pytest Agents/Agent_2/tests Test/test_Models Test/test_Agents -q
 
 # Por marcador (registrados en pytest.ini, asignados en Test/test_Models/conftest.py)
 python -m pytest Test/test_Models -m agente2 -q    # todo el Agente 2
 python -m pytest Test/test_Models -m contrato -q   # contrato CTR-004 con el Agente 1 y calibración A2-08
-python -m pytest Test/test_Models Test/test_Agents Test/test_Performance -m "not modelo_real" -q
+python -m pytest Agents/Agent_2/tests Test/test_Models Test/test_Agents -m "not modelo_real" -q
 
 # Pruebas con el reranker real (se saltan por defecto)
 $env:RUN_REAL_RERANKER_TEST = "1"
-python -m pytest Test/test_Models/test_reranker_model.py Test/test_Performance/test_latency_reranker.py -v
+python -m pytest Agents/Agent_2/tests/unit/test_reranker_model.py Agents/Agent_2/tests/performance/test_latency_reranker.py -v
 ```
 
-Resultado el 24-11-2026 en Windows con Python 3.12: **974 passed, 4 skipped**
-(los 4 necesitan modelos reales). `test_servicio_a2_integration.py` requiere
-`fastapi` instalado (dependencia del servicio de Agentes).
+Resultado el 12-12-2026 en Windows con Python 3.12, con el primer comando: **1253 passed, 6 skipped**.
+`test_servicio_a2_integration.py` requiere `fastapi` instalado (dependencia del
+servicio de Agentes).
 
 
 ### Qué cubren las pruebas de los componentes
@@ -414,7 +414,7 @@ En PowerShell:
 
 ```powershell
 $env:RUN_REAL_RERANKER_TEST = "1"
-python -m pytest Test/test_Models/test_reranker_model.py -v
+python -m pytest Agents/Agent_2/tests/unit/test_reranker_model.py -v
 Remove-Item Env:RUN_REAL_RERANKER_TEST
 ```
 
@@ -423,14 +423,14 @@ Esta prueba requiere disponer de las dependencias y los pesos del modelo.
 ### Benchmark RRF
 
 ```powershell
-python -m pytest Test/test_Performance/test_latency_rrf.py -v -s
+python -m pytest Agents/Agent_2/tests/performance/test_latency_rrf.py -v -s
 ```
 
 ### Benchmark del reranker real
 
 ```powershell
 $env:RUN_REAL_RERANKER_TEST = "1"
-python -m pytest Test/test_Performance/test_latency_reranker.py -v -s
+python -m pytest Agents/Agent_2/tests/performance/test_latency_reranker.py -v -s
 Remove-Item Env:RUN_REAL_RERANKER_TEST
 ```
 
@@ -516,7 +516,7 @@ No se ha validado todavía un despliegue de producción ni el comportamiento del
 
 ### Notas de la revisión técnica (17/11/2026, Juanmi)
 
-- **Probar sin modelos pesados:** `python -m pytest Test/test_Models Test/test_Agents Test/test_Performance -q` desde la raíz del proyecto.
+- **Probar sin modelos pesados:** `python -m pytest Agents/Agent_2/tests Test/test_Models Test/test_Agents -q` desde la raíz del proyecto.
 - **Entorno sintético explícito:** en PowerShell, establecer `$env:ARSOFT_ENV = "test"` antes de ejecutar los tests en una copia sin catálogos reales. La carpeta `fixtures/catalogos/` contiene **solo datos de prueba**; `fixtures/bbdd_sintetica_chunks.json` es un corpus sintético para la batería de filtros y RRF.
 - **En producción:** configurar los catálogos reales accesibles desde Backend; sin catálogos requeridos se devuelve `indice_no_disponible`. `ARSOFT_ENV=production` impide el fallback a datos sintéticos, incluso con un permiso accidental.
 - **Vigencia:** `vigente_para` determina la aplicabilidad de documentos sustituidos. Para documentos actuales con lista vacía se permite la alternativa `versiones` utilizada por el corpus sintético; no se relajan filtros confirmados de versión/componente.
