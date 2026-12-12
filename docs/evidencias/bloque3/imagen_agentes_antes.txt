@@ -1,0 +1,11 @@
+﻿__init__.py
+core.py
+%files
+    Agents/__init__.py /opt/arsoft/Agents/__init__.py
+    Agents/requirements.txt /opt/arsoft/Agents/requirements.txt
+    Agents/service.py /opt/arsoft/Agents/service.py
+    Agents/agente1/__init__.py /opt/arsoft/Agents/agente1/__init__.py
+    Agents/agente1/core.py /opt/arsoft/Agents/agente1/core.py
+    shared/arsoft_http.py /opt/arsoft/arsoft_http.py
+
+%post

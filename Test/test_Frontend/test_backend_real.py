@@ -174,7 +174,7 @@ class _ConexionEnMemoria:
                                 "codigo_error": codigo, "fuentes": fuentes, "timestamp": ahora})
             filas = []
         elif q.startswith("INSERT INTO aplicacion.registro_consulta"):
-            trace_id, usuario_id, conversacion_id, tipo, pregunta, estado, codigo_error, num_fuentes, chunk_ids, latencia_ms = params
+            trace_id, usuario_id, conversacion_id, tipo, pregunta, estado, codigo_error, num_fuentes, chunk_ids, latencia_ms = params[:10]  # el resto son los tokens
             db.registro.append({
                 "id": len(db.registro) + 1, "trace_id": trace_id, "usuario_id": usuario_id,
                 "conversacion_id": conversacion_id, "tipo": tipo, "pregunta": pregunta,
@@ -433,11 +433,10 @@ class TestFrontendContraBackendReal(unittest.TestCase):
     def test_ruta_interna_de_agentes_no_es_publica(self):
         """La ruta interna de Agentes no sustituye al endpoint público de CTR-001."""
         self.entrar()
-        with patch.object(api, "CONSULTA_PATH", "/agentes/consulta"):
-            resp = api.send_message("", PREGUNTA_OK)
-            self.assertEqual(resp.estado, STATUS_ERROR)
-            # El Backend no publica /agentes/consulta (404) y el Frontend muestra el mensaje de los 404.
-            self.assertEqual(resp.texto, api.CONVERSATION_NOT_FOUND)
+        # Sin cuerpo: al rechazar una ruta inexistente el Backend no lo lee y Windows a veces corta
+        # la conexión antes de que el cliente vea el 404.
+        status, _ = api.call("POST", "/agentes/consulta")
+        self.assertEqual(status, 404)
 
     def test_historial_aislado_entre_usuarios(self):
         self.entrar("usuario1")

@@ -1,0 +1,114 @@
+﻿............................................................... [ 21%]
+....................................... [ 35%]
+...FFF....................................F...............s................................. [ 67%]
+.ssssssssssssssssssssssssssssssss..........sssssssssssssssss....ssssssss [ 92%]
+ssssssssssssssssssssss                                                   [100%]
+================================== FAILURES ===================================
+_________ ClienteHTTPIntegracion.test_cliente_nativo_v1_configuracion _________
+
+self = <Test.test_Agents.test_integracion_pr8_pr9.ClienteHTTPIntegracion testMethod=test_cliente_nativo_v1_configuracion>
+
+    def test_cliente_nativo_v1_configuracion(self):
+        obj = agente()
+        # Recuperar el método real en lugar del doble del helper.
+        obj._consultar_llm = core.Agente1._consultar_llm.__get__(obj)
+        respuesta = Mock()
+        respuesta.read.return_value = json.dumps({'choices': [{'message': {'content': 'INVALIDA'}}]}).encode()
+        with patch.object(core.urllib.request, 'urlopen') as peticion:
+            peticion.return_value.__enter__.return_value = respuesta
+            self.assertEqual(obj._consultar_llm([{'role': 'user', 'content': 'hola'}]), 'INVALIDA')
+            req = peticion.call_args.args[0]
+>           self.assertEqual(req.full_url, 'http://localhost:11434/v1/chat/completions')
+E           AssertionError: 'http://localhost:4000/v1/chat/completions' != 'http://localhost:11434/v1/chat/completions'
+E           - http://localhost:4000/v1/chat/completions
+E           ?                   ^^^
+E           + http://localhost:11434/v1/chat/completions
+E           ?                  ++ ^^
+
+Test\test_Agents\test_integracion_pr8_pr9.py:271: AssertionError
+------------------------------ Captured log call ------------------------------
+WARNING  Agente1.ClienteCluster:cliente_cluster.py:415 Fallo durante la comunicación con el clúster Legio (APIConnectionError).
+____________ ClienteHTTPIntegracion.test_error_en_ambos_endpoints _____________
+
+self = <Test.test_Agents.test_integracion_pr8_pr9.ClienteHTTPIntegracion testMethod=test_error_en_ambos_endpoints>
+
+    def test_error_en_ambos_endpoints(self):
+        obj = agente()
+        obj._consultar_llm = core.Agente1._consultar_llm.__get__(obj)
+        with patch.object(core.urllib.request, 'urlopen', side_effect=TimeoutError('prueba')) as peticion:
+            self.assertIsNone(obj._consultar_llm([]))
+>           self.assertEqual(peticion.call_count, 2)
+E           AssertionError: 1 != 2
+
+Test\test_Agents\test_integracion_pr8_pr9.py:295: AssertionError
+------------------------------ Captured log call ------------------------------
+WARNING  Agente1.ClienteCluster:cliente_cluster.py:415 Fallo durante la comunicación con el clúster Legio (APIConnectionError).
+WARNING  Agente1:core.py:593 Fallo en inferencia contra clúster Legio (TimeoutClusterError): La llamada al clúster excedió el tiempo límite (10.0 s). Las GPUs pueden estar bajo alta demanda o procesando un contexto largo.
+_________ ClienteHTTPIntegracion.test_fallback_ollama_nativo_sin_red __________
+
+self = <Test.test_Agents.test_integracion_pr8_pr9.ClienteHTTPIntegracion testMethod=test_fallback_ollama_nativo_sin_red>
+
+    def test_fallback_ollama_nativo_sin_red(self):
+        obj = agente()
+        obj._consultar_llm = core.Agente1._consultar_llm.__get__(obj)
+        respuesta = Mock()
+        respuesta.read.return_value = b'{"message":{"content":"INVALIDA"}}'
+        contexto = Mock()
+        contexto.__enter__ = Mock(return_value=respuesta)
+        contexto.__exit__ = Mock(return_value=False)
+        with patch.object(core.urllib.request, 'urlopen', side_effect=[TimeoutError('prueba'), contexto]) as peticion:
+>           self.assertEqual(obj._consultar_llm([]), 'INVALIDA')
+E           AssertionError: None != 'INVALIDA'
+
+Test\test_Agents\test_integracion_pr8_pr9.py:285: AssertionError
+------------------------------ Captured log call ------------------------------
+WARNING  Agente1.ClienteCluster:cliente_cluster.py:415 Fallo durante la comunicación con el clúster Legio (APIConnectionError).
+WARNING  Agente1:core.py:593 Fallo en inferencia contra clúster Legio (TimeoutClusterError): La llamada al clúster excedió el tiempo límite (10.0 s). Las GPUs pueden estar bajo alta demanda o procesando un contexto largo.
+________ RevisionFinal.test_sdk_y_http_comparten_presupuesto_restante _________
+
+self = <Test.test_Agents.test_revision_final.RevisionFinal testMethod=test_sdk_y_http_comparten_presupuesto_restante>
+
+    def test_sdk_y_http_comparten_presupuesto_restante(self):
+        obj = agente()
+        obj._consultar_llm = core.Agente1._consultar_llm.__get__(obj)
+        obj.cliente = Mock()
+        reloj = [100.0]
+        def sdk(**kwargs):
+            reloj[0] += 6
+            raise TimeoutError('prueba')
+        def http(req, *, timeout):
+            self.assertEqual(timeout, 4)
+            reloj[0] += timeout
+            raise TimeoutError('prueba')
+        obj.cliente.chat.completions.create.side_effect = sdk
+        with patch.object(core.time, 'monotonic', side_effect=lambda: reloj[0]), patch.object(core.urllib.request, 'urlopen', side_effect=http) as llamada:
+            self.assertIsNone(obj._consultar_llm([]))
+            self.assertEqual(llamada.call_count, 1)
+>           self.assertEqual(obj.cliente.chat.completions.create.call_args.kwargs['timeout'], 10)
+                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           AttributeError: 'NoneType' object has no attribute 'kwargs'
+
+Test\test_Agents\test_revision_final.py:259: AttributeError
+------------------------------ Captured log call ------------------------------
+WARNING  Agente1.ClienteCluster:cliente_cluster.py:415 Fallo durante la comunicación con el clúster Legio (APIConnectionError).
+WARNING  Agente1:core.py:593 Fallo en inferencia contra clúster Legio (AssertionError): 10.0 != 4
+============================== warnings summary ===============================
+.venv\Lib\site-packages\starlette\testclient.py:51
+  C:\Users\VICTUS\Desktop\Uni\4 CARRERA\DIRECCIÓN DE PROYECTOS\Direccion_de_Proyectos\.venv\Lib\site-packages\starlette\testclient.py:51: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = Callable[[], AbstractContextManager[anyio.abc.BlockingPortal]]
+
+Test/test_Backend/test_api_contracts.py::Links::test_gateway_reaches_existing_agent_with_exact_question
+  C:\Users\VICTUS\Desktop\Uni\4 CARRERA\DIRECCIÓN DE PROYECTOS\Direccion_de_Proyectos\.venv\Lib\site-packages\websockets\legacy\__init__.py:6: DeprecationWarning: websockets.legacy is deprecated; see https://websockets.readthedocs.io/en/stable/howto/upgrade.html for upgrade instructions
+    warnings.warn(  # deprecated in 14.0 - 2024-11-09
+
+Test/test_Backend/test_api_contracts.py::Links::test_gateway_reaches_existing_agent_with_exact_question
+  C:\Users\VICTUS\Desktop\Uni\4 CARRERA\DIRECCIÓN DE PROYECTOS\Direccion_de_Proyectos\.venv\Lib\site-packages\uvicorn\protocols\websockets\websockets_impl.py:17: DeprecationWarning: websockets.server.WebSocketServerProtocol is deprecated
+    from websockets.server import WebSocketServerProtocol
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED Test/test_Agents/test_integracion_pr8_pr9.py::ClienteHTTPIntegracion::test_cliente_nativo_v1_configuracion
+FAILED Test/test_Agents/test_integracion_pr8_pr9.py::ClienteHTTPIntegracion::test_error_en_ambos_endpoints
+FAILED Test/test_Agents/test_integracion_pr8_pr9.py::ClienteHTTPIntegracion::test_fallback_ollama_nativo_sin_red
+FAILED Test/test_Agents/test_revision_final.py::RevisionFinal::test_sdk_y_http_comparten_presupuesto_restante
+4 failed, 204 passed, 80 skipped, 3 warnings, 94 subtests passed in 53.72s

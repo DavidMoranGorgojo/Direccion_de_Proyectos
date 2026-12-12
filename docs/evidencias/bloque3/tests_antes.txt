@@ -1,0 +1,41 @@
+﻿............................................................... [ 22%]
+.................................. [ 35%]
+...................................................s..................................sssssssssss [ 70%]
+sssssssssssssssssssss..F.......sssssssssssssssss....ssssssssssssssssssss [ 96%]
+ssssssssss                                                               [100%]
+================================== FAILURES ===================================
+__________ SinBaseDeDatos.test_limite_de_intentos_purga_y_tiene_tope __________
+
+self = <test_usuarios_historial_registro.SinBaseDeDatos testMethod=test_limite_de_intentos_purga_y_tiene_tope>
+
+    def test_limite_de_intentos_purga_y_tiene_tope(self):
+        sesiones._fallos.clear()
+        with patch.object(sesiones, "VENTANA_S", 0.05):
+            sesiones._anotar_fallo("a", "1.1.1.1")
+            time.sleep(0.1)
+            self.assertFalse(sesiones._bloqueado("a", "1.1.1.1"))
+            self.assertEqual(len(sesiones._fallos), 0)  # las claves caducadas se borran
+        with patch.object(sesiones, "MAX_CLAVES", 50):
+            for i in range(500):  # nombres de usuario inventados por el cliente
+                sesiones._anotar_fallo(f"u{i}", f"10.0.0.{i % 7}")
+>           self.assertLessEqual(len(sesiones._fallos), 50)
+E           AssertionError: 51 not less than or equal to 50
+
+Test\test_Backend\test_usuarios_historial_registro.py:92: AssertionError
+============================== warnings summary ===============================
+.venv\Lib\site-packages\starlette\testclient.py:51
+  C:\Users\VICTUS\Desktop\Uni\4 CARRERA\DIRECCIÓN DE PROYECTOS\Direccion_de_Proyectos\.venv\Lib\site-packages\starlette\testclient.py:51: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = Callable[[], AbstractContextManager[anyio.abc.BlockingPortal]]
+
+Test/test_Backend/test_api_contracts.py::Links::test_gateway_reaches_existing_agent_with_exact_question
+  C:\Users\VICTUS\Desktop\Uni\4 CARRERA\DIRECCIÓN DE PROYECTOS\Direccion_de_Proyectos\.venv\Lib\site-packages\websockets\legacy\__init__.py:6: DeprecationWarning: websockets.legacy is deprecated; see https://websockets.readthedocs.io/en/stable/howto/upgrade.html for upgrade instructions
+    warnings.warn(  # deprecated in 14.0 - 2024-11-09
+
+Test/test_Backend/test_api_contracts.py::Links::test_gateway_reaches_existing_agent_with_exact_question
+  C:\Users\VICTUS\Desktop\Uni\4 CARRERA\DIRECCIÓN DE PROYECTOS\Direccion_de_Proyectos\.venv\Lib\site-packages\uvicorn\protocols\websockets\websockets_impl.py:17: DeprecationWarning: websockets.server.WebSocketServerProtocol is deprecated
+    from websockets.server import WebSocketServerProtocol
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED Test/test_Backend/test_usuarios_historial_registro.py::SinBaseDeDatos::test_limite_de_intentos_purga_y_tiene_tope
+1 failed, 195 passed, 80 skipped, 3 warnings, 94 subtests passed in 21.69s

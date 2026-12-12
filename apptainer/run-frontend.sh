@@ -28,4 +28,13 @@ done
 
 binds=()
 [[ -d /tmp/.X11-unix ]] && binds=(--bind /tmp/.X11-unix:/tmp/.X11-unix)
+
+# Micrófono: con --cleanenv hay que pasar el servidor PulseAudio y montar su socket (en WSLg, /mnt/wslg).
+if [[ -n "${PULSE_SERVER:-}" ]]; then
+  export APPTAINERENV_PULSE_SERVER="$PULSE_SERVER"
+  pulse_socket="${PULSE_SERVER#unix:}"
+  if [[ -S "$pulse_socket" ]]; then
+    binds+=(--bind "$(dirname "$pulse_socket"):$(dirname "$pulse_socket")")
+  fi
+fi
 exec apptainer run --cleanenv "${binds[@]}" "$IMAGE" "$@"

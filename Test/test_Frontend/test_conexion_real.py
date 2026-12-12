@@ -145,7 +145,9 @@ class FrontendContraBackendReal(unittest.TestCase):
         busqueda_lexica._cache.update(clave=None, indice=None)
         sesiones._fallos.clear()
         cls.ctx = []
-        main.AGENT_TIMEOUT_SECONDS = 1.5          # para provocar tiempo_agotado sin esperar 25 s
+        # Para provocar tiempo_agotado sin esperar 25 s; se restaura al terminar.
+        cls.limite = patch.object(main, "AGENT_TIMEOUT_SECONDS", 1.5)
+        cls.limite.start()
         cls.backend_cm = serve(main.app)
         cls.backend_url = cls.backend_cm.__enter__()
         cls.agentes_app = crear_agentes(cls.backend_url)
@@ -163,6 +165,7 @@ class FrontendContraBackendReal(unittest.TestCase):
         cls.api_url.stop()
         cls.agentes_cm.__exit__(None, None, None)
         cls.backend_cm.__exit__(None, None, None)
+        cls.limite.stop()
         cls.env.stop()
 
     def setUp(self):

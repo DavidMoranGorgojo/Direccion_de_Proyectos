@@ -1,6 +1,7 @@
 """La conversación completa (ventana limitada) llega al modelo; solo un reinicio explícito la olvida."""
 import json
 import unittest
+import unittest.mock
 
 from Agents.agente1 import core
 from Test.test_Agents.test_integracion_pr8_pr9 import agente, consulta
@@ -16,7 +17,10 @@ def enviados(obj, n):
 
 def responder(obj, pregunta, **kw):
     res = obj.procesar_consulta(pregunta, **kw)
-    obj.finalizar_consulta()  # lo que hace el servicio al terminar un turno que no es aclaración
+    # Lo que hace el servicio al terminar un turno que no es aclaración: cierra y recuerda.
+    obj.finalizar_consulta()
+    if res["estado"] == "valida":
+        obj.recordar_intercambio(pregunta, "respuesta verificada")
     return res
 
 
@@ -54,14 +58,14 @@ class MemoriaDeConversacion(unittest.TestCase):
         obj.max_turnos = 2
         for i in range(8):
             responder(obj, f"pregunta {i}")
-        self.assertLessEqual(len(obj.memoria), 4)
-        self.assertEqual(obj.memoria[-2]["content"], "pregunta 7")
+        self.assertLessEqual(len(obj.historial), 4)
+        self.assertEqual(obj.historial[-2]["content"], "pregunta 7")
 
     def test_dos_aclaraciones_sin_resolver_empiezan_de_cero(self):
         obj = agente("¿Qué vehículo?", "¿Qué motor?", "¿Qué versión?")
         for _ in range(3):
             core.consultar_asistente("respuesta incompleta", obj)
-        self.assertEqual(obj.memoria, [])
+        self.assertEqual(obj.historial, [])
 
     def test_memoria_restaurada_del_backend_llega_al_modelo(self):
         obj = agente(Q2)
@@ -96,6 +100,41 @@ class VersionSueltaTrasUnaRespuesta(unittest.TestCase):
         obj.reset()
         res = responder(obj, "Es la versión V1.1")
         self.assertEqual(res["estado"], "aclaracion")
+
+
+class VentanaDeContexto(unittest.TestCase):
+    def test_redactor_y_juez_ven_mas_que_los_dos_ultimos_intercambios(self):
+        obj = agente()
+        for i in range(6):
+            obj.recordar_intercambio(f"pregunta {i}", f"respuesta {i}")
+        bloque, del_tecnico = core._conversacion_previa(obj)
+        self.assertIn("pregunta 0", bloque)
+        self.assertIn("pregunta 0", del_tecnico)
+
+    def test_una_respuesta_con_un_procedimiento_se_recuerda_entera(self):
+        obj = agente()
+        pasos = "Paso del procedimiento. " * 45 + "Par final del actuador."
+        obj.recordar_intercambio("¿Cómo se sustituye?", pasos)
+        self.assertEqual(obj.historial[-1]["content"], pasos)
+
+    def test_tras_reiniciar_se_pide_al_backend_la_ventana_completa(self):
+        pedido = {}
+        backend = type("B", (), {"obtener_historial": lambda s, cid, limit=None: pedido.update(limit=limit) or []})()
+        obj = agente()
+        obj.restaurar_memoria_desde_backend(backend)
+        self.assertEqual(pedido["limit"], obj.max_turnos * 2)
+
+    def test_si_la_respuesta_no_se_verifica_se_conserva_lo_que_dijo_el_tecnico(self):
+        obj = agente("¿De qué componente?", Q1)
+        core.consultar_asistente("Se calienta", obj)
+        evidencia = {"estado": "suficiente", "evidencias": [
+            {"chunk_id": "MAN-001@2.0_01", "texto": "Texto.", "metadata": {"documento": "MAN-001", "pagina": 1}}]}
+        fallo = {"estado": "error_verificacion", "texto": "No verificada.", "fuentes": []}
+        with unittest.mock.patch.object(core, "resolver_evidencias", return_value=fallo):
+            core.consultar_asistente("El motor", obj, lambda q: evidencia)
+        del_tecnico = [m["content"] for m in obj.historial if m["role"] == "user"]
+        self.assertEqual(del_tecnico, ["Se calienta", "El motor"])
+        self.assertFalse(obj.consulta_pendiente)
 
 
 if __name__ == "__main__":

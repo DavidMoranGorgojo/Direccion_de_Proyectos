@@ -45,6 +45,7 @@ class LoginWindow(QMainWindow):
 
     def reset(self) -> None:
         """Deja el formulario limpio (al volver tras cerrar sesión)."""
+        self.edit_user.clear()
         self.edit_pass.clear()
         self.error.setText("")
         self.btn_show.setChecked(False)

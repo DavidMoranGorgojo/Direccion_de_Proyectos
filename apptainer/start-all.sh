@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Levanta el stack local ARSOFT con Apptainer y abre el Frontend conectado.
+# La línea siguiente acaba en '#' para funcionar aunque el archivo tenga finales CRLF de Windows.
+if grep -lq $'\r' "$0" "$(dirname "$0")"/*.sh 2>/dev/null; then echo "[ARSOFT] ERROR: scripts de apptainer/ con finales CRLF de Windows. Arréglalo con: sed -i 's/\r\$//' apptainer/*.sh  (o clona el repo desde Ubuntu)" >&2; exit 1; fi #
 set -eo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
@@ -78,8 +80,13 @@ cierra el Frontend y detiene solo las instancias que inició este comando.
 
 Variables: ARSOFT_MANUALES_DIR, ARSOFT_INGESTA=auto|siempre|nunca,
 ARSOFT_IMAGES_DIR, ARSOFT_STATE_DIR, ARSOFT_LOCAL_ENV, ARSOFT_AGENTS_ENV,
-ARSOFT_SEED_DEV_USERS=0, USE_REAL_AGENT2=0|1, OLLAMA_TIMEOUT_S,
-OLLAMA_REASONING_EFFORT.
+ARSOFT_SEED_DEV_USERS=0, ARSOFT_APPTAINER_GPU=1.
+
+Configuración de Agentes (en ~/.config/arsoft/agentes.env, ver
+apptainer/.env.agentes.example): USE_REAL_AGENT2=1|0, OLLAMA_URL, OLLAMA_MODEL,
+OLLAMA_TIMEOUT_S, LLM_PROVIDER=legio, LLM_BASE_URL, LLM_KEY, LLM_ROL_RAPIDO,
+LLM_ROL_POTENTE, LLM_TIMEOUT_S, BACKEND_URL, AGENT2_BACKEND_BASE_URL.
+Si Agentes ya estaban arrancados con otra configuración, se reinician.
 HELP
   exit 0
 fi
@@ -146,13 +153,14 @@ SEED_USERS="$ARSOFT_SEED_DEV_USERS"
 
 if [[ ! -f "$AGENTS_ENV" ]]; then
   cat > "$AGENTS_ENV" <<EOF
-# Generado por apptainer/start-all.sh. Edita Ollama/modelo si usas otros valores.
+# Generado por apptainer/start-all.sh. Ver apptainer/.env.agentes.example para Legio.
 ARSOFT_SERVICE_TOKEN=$LOCAL_SERVICE_TOKEN
 OLLAMA_URL=http://127.0.0.1:11434/v1
 OLLAMA_MODEL=qwen2.5:14b
-OLLAMA_TIMEOUT_S=180
+OLLAMA_TIMEOUT_S=150
 OLLAMA_REASONING_EFFORT=none
 USE_REAL_AGENT2=0
+BACKEND_URL=http://127.0.0.1:8000
 AGENT2_BACKEND_BASE_URL=http://127.0.0.1:8000
 ARSOFT_ENV=production
 EOF
@@ -164,9 +172,10 @@ chmod 600 "$ENV_FILE" "$AGENTS_ENV"
 cli_ollama_timeout="$(printenv OLLAMA_TIMEOUT_S || true)"
 cli_reasoning_effort="$(printenv OLLAMA_REASONING_EFFORT || true)"
 cli_real_agent2="$(printenv USE_REAL_AGENT2 || true)"
-OLLAMA_TIMEOUT_S=180
+OLLAMA_TIMEOUT_S=150
 OLLAMA_REASONING_EFFORT=none
 USE_REAL_AGENT2=0
+BACKEND_URL=http://127.0.0.1:8000
 # shellcheck disable=SC1090
 source <(sed 's/\r$//' "$AGENTS_ENV")
 if [[ -z "$ARSOFT_SERVICE_TOKEN" ]]; then
@@ -184,7 +193,8 @@ ARSOFT_SERVICE_TOKEN="$LOCAL_SERVICE_TOKEN"
 [[ -n "$OLLAMA_URL" ]] || OLLAMA_URL=http://127.0.0.1:11434/v1
 [[ -n "$OLLAMA_MODEL" ]] || OLLAMA_MODEL=qwen2.5:14b
 [[ -n "$AGENT2_BACKEND_BASE_URL" ]] || AGENT2_BACKEND_BASE_URL=http://127.0.0.1:8000
-[[ -n "$OLLAMA_TIMEOUT_S" ]] || OLLAMA_TIMEOUT_S=180
+[[ -n "$OLLAMA_TIMEOUT_S" ]] || OLLAMA_TIMEOUT_S=150
+[[ -n "$BACKEND_URL" ]] || BACKEND_URL=http://127.0.0.1:8000
 [[ -n "$OLLAMA_REASONING_EFFORT" ]] || OLLAMA_REASONING_EFFORT=none
 case "$USE_REAL_AGENT2" in
   1|true|yes) USE_REAL_AGENT2=1 ;;
@@ -218,6 +228,7 @@ done
 
 before="$(instance_list)"
 if ! ARSOFT_LOCAL_ENV="$ENV_FILE" ARSOFT_IMAGES_DIR="$IMAGES" ARSOFT_STATE_DIR="$STATE" \
+     ARSOFT_MANUALES_DIR="$MANUALES" \
      ARSOFT_AGENT_TIMEOUT_SECONDS="$ARSOFT_AGENT_TIMEOUT_SECONDS" bash "$HERE/start-local.sh"; then
   after="$(instance_list)"
   if ! has_instance arsoft-db "$before" && has_instance arsoft-db "$after"; then OWN_DB=1; fi
@@ -237,13 +248,15 @@ active_index="$(APPTAINERENV_PGPASSWORD="$POSTGRES_PASSWORD" apptainer exec --cl
 marker="$STATE/ingesta/.corpus.sha256"
 if (( pdf_found )) && [[ "$INGESTA_MODE" != "nunca" ]]; then
   corpus_hash="$(find "$MANUALES" -type f -iname '*.pdf' -print0 | sort -z | xargs -0 -r sha256sum | sha256sum | awk '{print $1}')"
-  fingerprint="${corpus_hash}:excluir-sustituidos-v1"
+  # Los documentos sustituidos se indexan marcados como obsoletos: solo se usan si el técnico
+  # pregunta por ellos o siguen vigentes para su versión (PRC-003 v1.0 en V1.0).
+  fingerprint="${corpus_hash}:incluir-sustituidos-v1"
   previous=""
   [[ -f "$marker" ]] && previous="$(cat "$marker")"
   if [[ "$INGESTA_MODE" == "siempre" || "$fingerprint" != "$previous" || "$active_index" != "t" ]]; then
     log "Ejecutando ingesta de los PDF encontrados en $MANUALES."
     ARSOFT_LOCAL_ENV="$ENV_FILE" ARSOFT_IMAGES_DIR="$IMAGES" ARSOFT_STATE_DIR="$STATE" \
-      ARSOFT_MANUALES_DIR="$MANUALES" bash "$HERE/run-ingesta.sh"
+      ARSOFT_MANUALES_DIR="$MANUALES" bash "$HERE/run-ingesta.sh" --cargar --incluir-sustituidos
     printf '%s\n' "$fingerprint" > "$marker"
   else
     log "Los PDF no han cambiado; se conserva la ingesta existente."
@@ -260,20 +273,52 @@ if (( SEED_USERS )); then
     apptainer exec --cleanenv instance://arsoft-api python -m app.usuarios_prueba --desarrollo
 fi
 
+# Variables que el proceso de Agentes lee de verdad. Con --cleanenv solo llegan las APPTAINERENV_*.
+[[ -n "$ARSOFT_ENV" ]] || ARSOFT_ENV=production
+AGENT_VARS="ARSOFT_SERVICE_TOKEN ARSOFT_ENV USE_REAL_AGENT2 BACKEND_URL AGENT2_BACKEND_BASE_URL \
+OLLAMA_URL OLLAMA_MODEL OLLAMA_MODEL_REDACTOR OLLAMA_TIMEOUT_S OLLAMA_REASONING_EFFORT \
+LLM_PROVIDER LLM_BASE_URL LLM_KEY LLM_ROL_RAPIDO LLM_ROL_POTENTE LLM_TIMEOUT_S ARSOFT_FALLBACK_EXTRACTIVO \
+AGENT2_RERANK_THRESHOLD"
+agent_fingerprint="$(for var in $AGENT_VARS; do printf '%s=%s\n' "$var" "${!var}"; done |
+  cat - <(stat -c %Y "$IMAGES/agentes.sif"; echo "gpu=$ARSOFT_APPTAINER_GPU") | sha256sum | awk '{print $1}')"
+fingerprint_file="$STATE/agents/state/.config.sha256"
+
+if [[ "$USE_REAL_AGENT2" == "0" ]]; then
+  log "AVISO: USE_REAL_AGENT2=0 -> Agentes usan el SIMULADOR del Agente 2, no el índice documental real."
+fi
+if [[ "$LLM_PROVIDER" == "legio" || "$LLM_PROVIDER" == "cluster" ]]; then
+  llm_budget="${LLM_TIMEOUT_S:-$OLLAMA_TIMEOUT_S}"
+  log "Proveedor LLM: Legio (${LLM_BASE_URL:-http://localhost:4000/v1}). El túnel SSH debe estar abierto en Ubuntu."
+else
+  llm_budget="$OLLAMA_TIMEOUT_S"
+  log "Proveedor LLM: Ollama ($OLLAMA_URL)."
+fi
+# Margen para la recuperación del Agente 2 (embedding + reranker en CPU, medido hasta ~40 s).
+if ! python3 -c "import sys; sys.exit(0 if float(sys.argv[1]) + 60 <= float(sys.argv[2]) else 1)" \
+     "$llm_budget" "$ARSOFT_AGENT_TIMEOUT_SECONDS" 2>/dev/null; then
+  log "AVISO: presupuesto LLM ${llm_budget}s + 60s de recuperación supera ARSOFT_AGENT_TIMEOUT_SECONDS=${ARSOFT_AGENT_TIMEOUT_SECONDS}s: Backend puede cortar antes de que Agentes respondan."
+fi
+
+if has_instance arsoft-agentes "$(instance_list)"; then
+  if [[ -f "$fingerprint_file" && "$(cat "$fingerprint_file")" == "$agent_fingerprint" ]]; then
+    log "Agentes ya estaban arrancados con esta configuración; se reutilizan."
+  else
+    log "Agentes estaban arrancados con otra configuración o imagen; se reinician."
+    apptainer instance stop arsoft-agentes >/dev/null
+  fi
+fi
 if ! has_instance arsoft-agentes "$(instance_list)"; then
-  export APPTAINERENV_ARSOFT_SERVICE_TOKEN="$LOCAL_SERVICE_TOKEN"
-  export APPTAINERENV_OLLAMA_URL="$OLLAMA_URL"
-  export APPTAINERENV_OLLAMA_MODEL="$OLLAMA_MODEL"
-  export APPTAINERENV_OLLAMA_TIMEOUT_S="$OLLAMA_TIMEOUT_S"
-  export APPTAINERENV_OLLAMA_REASONING_EFFORT="$OLLAMA_REASONING_EFFORT"
-  export APPTAINERENV_USE_REAL_AGENT2="$USE_REAL_AGENT2"
-  export APPTAINERENV_AGENT2_BACKEND_BASE_URL="$AGENT2_BACKEND_BASE_URL"
-  agent_environment="$ARSOFT_ENV"
-  [[ -n "$agent_environment" ]] || agent_environment=production
-  export APPTAINERENV_ARSOFT_ENV="$agent_environment"
+  for var in $AGENT_VARS; do
+    if [[ -n "${!var}" ]]; then export "APPTAINERENV_$var=${!var}"; fi
+  done
   if [[ "$ARSOFT_APPTAINER_GPU" == "1" ]]; then
     log "Iniciando Agentes con GPU."
-    apptainer instance start --nv --cleanenv --bind "$STATE/agents:/models" \
+    # En WSL, --nv no monta las librerías de CUDA: están en /usr/lib/wsl.
+    gpu_args=(--nv)
+    if [[ -d /usr/lib/wsl/lib ]]; then
+      gpu_args+=(--bind /usr/lib/wsl --env LD_LIBRARY_PATH=/usr/lib/wsl/lib)
+    fi
+    apptainer instance start "${gpu_args[@]}" --cleanenv --bind "$STATE/agents:/models" \
       "$IMAGES/agentes.sif" arsoft-agentes
   else
     log "Iniciando Agentes."
@@ -281,10 +326,10 @@ if ! has_instance arsoft-agentes "$(instance_list)"; then
       "$IMAGES/agentes.sif" arsoft-agentes
   fi
   OWN_AGENTS=1
+  printf '%s\n' "$agent_fingerprint" > "$fingerprint_file"
+  chmod 600 "$fingerprint_file"
 fi
-unset APPTAINERENV_ARSOFT_SERVICE_TOKEN APPTAINERENV_OLLAMA_URL APPTAINERENV_OLLAMA_MODEL \
-  APPTAINERENV_OLLAMA_TIMEOUT_S APPTAINERENV_OLLAMA_REASONING_EFFORT \
-  APPTAINERENV_USE_REAL_AGENT2 APPTAINERENV_AGENT2_BACKEND_BASE_URL APPTAINERENV_ARSOFT_ENV
+for var in $AGENT_VARS; do unset "APPTAINERENV_$var"; done
 
 agent_auth="Authorization: Bearer $LOCAL_SERVICE_TOKEN"
 ready=0
@@ -296,6 +341,16 @@ for ((attempt=1; attempt<=60; attempt++)); do
   sleep 1
 done
 (( ready )) || fail "Los Agentes no responden en /health; revisa la instancia arsoft-agentes."
+
+# Disponibilidad real (proveedor LLM y, con USE_REAL_AGENT2=1, índice y modelos del Agente 2).
+# La primera vez carga BGE-M3 y el reranker, así que puede tardar; no se interrumpe el arranque.
+log "Comprobando proveedor LLM y Agente 2 (la primera vez carga los modelos)."
+salud="$(curl --max-time 300 -sS -H "$agent_auth" http://127.0.0.1:8001/agentes/salud 2>/dev/null || true)"
+if python3 -c 'import json,sys; sys.exit(0 if json.loads(sys.argv[1]).get("status") == "ok" else 1)' "$salud" 2>/dev/null; then
+  log "Agentes disponibles: $salud"
+else
+  log "AVISO: Agentes no están disponibles todavía: ${salud:-sin respuesta}. Backend /ready lo indicará hasta que se resuelva."
+fi
 
 if (( SEED_USERS )); then
   log "Comprobando login e historial del Backend."

@@ -52,20 +52,20 @@ Ollama, la ingesta, el Frontend y la ejecución en Slurm se explican en [`apptai
 
 ### Backend (`local.env`)
 
-`start-local.sh` carga `local.env` y arranca el Backend con `--cleanenv`. Por eso al contenedor solo le llegan las variables de esta tabla. Las marcadas como opcionales se pasan únicamente si `local.env` les da un valor; si no, se usa el valor por defecto.
+`start-local.sh` carga `local.env` y arranca el Backend con `--cleanenv`. Por eso al contenedor solo le llegan las variables de esta tabla. Las marcadas como opcionales se pasan únicamente si `local.env` les da un valor; si no, se usa el valor por defecto. Se leen **solo de `local.env`**: si están exportadas en el shell del host, `start-local.sh` las descarta.
 
 | Variable | Por defecto | Para qué sirve |
 |---|---|---|
 | `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PASSWORD` | `arsoft`, `arsoft`, generada | Credenciales de PostgreSQL. `database-url.sh` construye con ellas `DATABASE_URL` (`postgresql://…@127.0.0.1:5432/…`), que es lo que lee el Backend. |
 | `ARSOFT_SERVICE_TOKEN` | generado (**obligatorio**) | Token de servicio entre Backend y Agentes: `/consulta` → Agentes, `/conocimiento/*`, `/catalogos/*` y CTR-007. Tiene que ser el mismo en `local.env` y en `agentes.env`. |
-| `ARSOFT_JWT_SECRET` | vacío | Clave con la que se firman las sesiones de login. Si está vacía, se deriva de `ARSOFT_SERVICE_TOKEN`. Cambiarla cierra las sesiones de todos. |
+| `ARSOFT_JWT_SECRET` | aleatoria (la genera `start-all.sh`) | Clave con la que se firman las sesiones de login. `start-all.sh` genera una aleatoria y la guarda en `local.env`. Solo si se deja vacía (por ejemplo, con `start-local.sh` y un `local.env` propio) se deriva de `ARSOFT_SERVICE_TOKEN`. Cambiarla cierra las sesiones de todos. Rotar el token de servicio no las cierra, salvo que la clave esté vacía. |
 | `ARSOFT_SESSION_MINUTES` | `480` (opcional) | Duración de la sesión (el JWT) en minutos. Un valor no numérico o menor que 1 usa 480. |
 | `AGENTES_URL` | `http://127.0.0.1:8001` | Dirección del servicio de Agentes. |
-| `ARSOFT_AGENT_TIMEOUT_SECONDS` | `210` (25 si no se define) | Tiempo máximo de espera de una respuesta de Agentes. Al vencer, `/consulta` devuelve `tiempo_agotado`. |
+| `ARSOFT_AGENT_TIMEOUT_SECONDS` | `210` con `start-all.sh`; `25` con `start-local.sh` directo o si el Backend arranca sin la variable | Tiempo máximo de espera de una respuesta de Agentes. Al vencer, `/consulta` devuelve `tiempo_agotado`. |
 | `ARSOFT_CONSULTAS_POR_MINUTO` | `20` (opcional) | Consultas por usuario en 60 s antes de responder 429 `demasiadas_consultas`. |
 | `ARSOFT_VALORACIONES_POR_MINUTO` | `60` (opcional) | Valoraciones por usuario en 60 s antes de responder 429 `demasiadas_valoraciones`. |
-| `BUSQUEDA_K_MAX` | `200` (opcional) | `k` máximo admitido en las búsquedas de `/conocimiento`. |
-| `FORWARDED_ALLOW_IPS` | `127.0.0.1` (opcional) | Proxies de confianza para uvicorn: si hay un proxy en otra máquina, va su IP aquí, para que el límite de login use la IP real del cliente. |
+| `BUSQUEDA_K_MAX` | `200` (opcional) | `k` máximo de la búsqueda **vectorial** (`/conocimiento/vectorial`). Un valor no numérico o menor que 1 usa 200. La léxica tiene su propio tope fijo de 200 (`K_MAXIMO` en `api/app/busqueda.py`), que esta variable no cambia. |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` (opcional) | IPs desde las que uvicorn acepta `X-Forwarded-For`. El Backend escucha en `127.0.0.1`, así que a un proxy solo se llega desde la propia máquina o por un túnel, y uvicorn ve la IP de esa conexión. Esa es la IP que hay que poner, sin quitar `127.0.0.1`. Nunca `*`: cualquiera que entre por el túnel podría falsear su IP y saltarse el límite de login. |
 | `ARSOFT_SEED_DEV_USERS` | `1` | `start-all.sh` crea los usuarios de prueba. Con `0` no los crea; en producción siempre `0`. |
 | `ARSOFT_INGESTA` | `auto` | `auto`: indexa si los PDF cambiaron o no hay índice activo · `siempre` · `nunca`. |
 | `ARSOFT_MANUALES_DIR` | `data/manuales` | Carpeta de los PDF que indexa la ingesta. |
@@ -80,15 +80,17 @@ Variables de los scripts, no del contenedor:
 
 ### Agentes (`agentes.env`)
 
-`ARSOFT_SERVICE_TOKEN` (el mismo que en Backend), `OLLAMA_URL` (`http://127.0.0.1:11434/v1`; en WSL, una dirección del host Windows accesible desde Ubuntu), `OLLAMA_MODEL` (`qwen2.5:14b`), `OLLAMA_TIMEOUT_S` (`180`), `OLLAMA_REASONING_EFFORT` (`none`), `USE_REAL_AGENT2` (`0` = simulador de recuperación; `1` = Agente 2 real, que necesita un índice activo y los modelos), `AGENT2_BACKEND_BASE_URL` (`http://127.0.0.1:8000`), `ARSOFT_ENV` (`production`) y `HF_HOME` (caché de modelos). Detalles en [`apptainer/README.md`](../apptainer/README.md).
+`ARSOFT_SERVICE_TOKEN` (el mismo que en Backend), `OLLAMA_URL` (`http://127.0.0.1:11434/v1`; en WSL, una dirección del host Windows accesible desde Ubuntu), `OLLAMA_MODEL` (`qwen2.5:14b`), `OLLAMA_TIMEOUT_S` (`180`), `OLLAMA_REASONING_EFFORT` (`none`), `USE_REAL_AGENT2` (`0` = simulador de recuperación; `1` = Agente 2 real, que necesita un índice activo y los modelos), `AGENT2_BACKEND_BASE_URL` (`http://127.0.0.1:8000`) y `ARSOFT_ENV` (`production`). La caché de modelos está fijada en `/models/huggingface` por `Agents/apptainer/agentes.def`, y `start-all.sh` la monta desde `~/arsoft-state/agents`; cambiar `HF_HOME` en `agentes.env` no tiene efecto. Detalles en [`apptainer/README.md`](../apptainer/README.md).
 
 ### Ingesta
 
 `DATABASE_URL`, `EMBEDDING_MODEL` (`BAAI/bge-m3`), `EMBEDDING_PREFIX` (`passage: `), `MAX_TOKENS_CHUNK` (`500`), `INGESTA_ENTRADA` y `INGESTA_SALIDA`. Ver [`ingesta/README.md`](ingesta/README.md).
 
+> Con Apptainer (`run-ingesta.sh` o `start-all.sh`) la imagen se ejecuta con `--cleanenv` y **solo recibe `DATABASE_URL`**. Las rutas están fijadas en `ingesta.def` (`/data/manuales` y `/data/salida`), y `EMBEDDING_MODEL`, `EMBEDDING_PREFIX` y `MAX_TOKENS_CHUNK` usan sus valores por defecto. Esas tres solo se pueden cambiar ejecutando la ingesta con Python en el host. Además, cambiarlas obliga a reindexar en una versión nueva, porque Agentes tiene que consultar con el mismo modelo y el prefijo simétrico (`query:`).
+
 ## Rutas definitivas
 
-Los errores tienen siempre el formato `{"codigo_error", "mensaje"}`. Hay tres tipos de acceso: **sesión** (`Authorization: Bearer <token>` de `/auth/login`), **servicio** (`Authorization: Bearer <ARSOFT_SERVICE_TOKEN>`, solo entre Backend y Agentes) y **libre**.
+Los errores de las rutas de usuario tienen el formato `{"codigo_error", "mensaje"}`. **Excepción, CTR-002:** las rutas de Agentes (`/conocimiento/*` y `/catalogos/*`) usan `{"codigo", "mensaje"}` (en `peticion_invalida`, también `errores`), como fija ese contrato. También usa `codigo` el 503 `indice_no_disponible` que da la API cuando falla PostgreSQL en una ruta que no lo trata por su cuenta. Hay tres tipos de acceso: **sesión** (`Authorization: Bearer <token>` de `/auth/login`), **servicio** (`Authorization: Bearer <ARSOFT_SERVICE_TOKEN>`, solo entre Backend y Agentes) y **libre**.
 
 | Método y ruta | Quién la usa | Acceso | Contrato |
 |---|---|---|---|
@@ -134,10 +136,10 @@ apptainer exec instance://arsoft-api python -m app.usuarios_prueba --desarrollo
 | usuario2 | usuario123 | usuario | para probar el aislamiento    |
 | inactivo | usuario123 | usuario | desactivado, el login falla   |
 
-**Sesión.** `POST /auth/login` devuelve un `token` (JWT) que Frontend envía como `Authorization: Bearer`. Se firma con `ARSOFT_JWT_SECRET`, o con una clave derivada de `ARSOFT_SERVICE_TOKEN` si está vacía. Exige `exp` y `sub`, y dura `ARSOFT_SESSION_MINUTES` (480 por defecto).
+**Sesión.** `POST /auth/login` devuelve un `token` (JWT) que Frontend envía como `Authorization: Bearer`. Se firma con `ARSOFT_JWT_SECRET`, que `start-all.sh` genera aleatoria en `local.env`, o con una clave derivada de `ARSOFT_SERVICE_TOKEN` si se deja vacía. Exige `exp` y `sub`, y dura `ARSOFT_SESSION_MINUTES` (480 por defecto).
 
 - **Una sesión no se puede revocar antes de que caduque**: no hay lista de sesiones ni cierre de sesión en el servidor. Desactivar el usuario (`activo = false`) sí la corta, porque se comprueba en cada petición (403). Cambiar `ARSOFT_JWT_SECRET` cierra las sesiones de todos.
-- **Límite de intentos de login** (en memoria): 5 fallos en 5 minutos por usuario e IP, y 20 por IP con cualquier usuario. Guarda como mucho 10.000 claves y purga las caducadas. La IP es la que ve uvicorn: detrás de un proxy en otra máquina hay que añadirlo a `FORWARDED_ALLOW_IPS`. Con varias réplicas, el límite habría que llevarlo a la base.
+- **Límite de intentos de login** (en memoria): 5 fallos en 5 minutos por usuario e IP, y 20 por IP con cualquier usuario. Guarda como mucho 10.000 claves y purga las caducadas. La IP es la que ve uvicorn. Detrás de un proxy, uvicorn solo usa `X-Forwarded-For` si la conexión llega desde una IP de `FORWARDED_ALLOW_IPS` (por defecto `127.0.0.1`, que ya cubre un proxy en la misma máquina). Con varias réplicas, el límite habría que llevarlo a la base.
 
 **Detalle de las rutas de usuario.**
 

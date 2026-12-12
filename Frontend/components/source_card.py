@@ -1,6 +1,6 @@
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from models.source import Source
 from paths import icon
@@ -9,7 +9,7 @@ from paths import icon
 class SourceCard(QFrame):
     """Tarjeta con documento, sección, página y versiones en que se basa la respuesta."""
 
-    def __init__(self, source: Source, parent=None):
+    def __init__(self, source: Source, numero: int = 0, parent=None):
         super().__init__(parent)
         self.setObjectName("sourceCard")
         row = QHBoxLayout(self)
@@ -24,7 +24,7 @@ class SourceCard(QFrame):
 
         col = QVBoxLayout()
         col.setSpacing(1)
-        doc = QLabel(source.documento)
+        doc = QLabel(f"[{numero}] {source.documento}" if numero else source.documento)
         doc.setObjectName("sourceDoc")
         col.addWidget(doc)
 
@@ -41,3 +41,8 @@ class SourceCard(QFrame):
             o.setObjectName("sourceObsolete")
             col.addWidget(o)
         row.addLayout(col, 1)
+
+        self.btn_ver = QPushButton("Ver")
+        self.btn_ver.setObjectName("btnVerFuente")
+        self.btn_ver.setToolTip("Abrir el documento con las frases usadas subrayadas")
+        row.addWidget(self.btn_ver)

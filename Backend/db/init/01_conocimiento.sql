@@ -128,6 +128,12 @@ CREATE TABLE IF NOT EXISTS aplicacion.registro_consulta (
     latencia_ms     DOUBLE PRECISION,
     creado_en       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Tokens que gastó la consulta en cada modelo del clúster. Nulos si no se midieron (consultas anteriores).
+ALTER TABLE aplicacion.registro_consulta
+    ADD COLUMN IF NOT EXISTS tokens_rapido_entrada  INTEGER CHECK (tokens_rapido_entrada  >= 0),
+    ADD COLUMN IF NOT EXISTS tokens_rapido_salida   INTEGER CHECK (tokens_rapido_salida   >= 0),
+    ADD COLUMN IF NOT EXISTS tokens_potente_entrada INTEGER CHECK (tokens_potente_entrada >= 0),
+    ADD COLUMN IF NOT EXISTS tokens_potente_salida  INTEGER CHECK (tokens_potente_salida  >= 0);
 CREATE INDEX IF NOT EXISTS registro_por_fecha ON aplicacion.registro_consulta (creado_en DESC);
 CREATE INDEX IF NOT EXISTS registro_por_usuario ON aplicacion.registro_consulta (usuario_id, creado_en DESC);
 -- CTR-001 · POST /valoracion busca la respuesta por usuario y trace_id.
@@ -145,3 +151,34 @@ CREATE TABLE IF NOT EXISTS aplicacion.valoracion (
     actualizado_en  TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (usuario_id, trace_id)
 );
+-- Solo en los votos negativos: el motivo que escribe el técnico y una copia de la respuesta, para que el
+-- administrador la siga viendo aunque se borre el chat.
+ALTER TABLE aplicacion.valoracion
+    ADD COLUMN IF NOT EXISTS motivo    TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS respuesta TEXT NOT NULL DEFAULT '';
+
+-- Incidencias: conversaciones escaladas a un especialista (docs/INCIDENCIAS.md). La conversación se copia
+-- al escalar y no hay clave foránea al chat: borrar el chat o el usuario no borra el histórico.
+CREATE TABLE IF NOT EXISTS aplicacion.incidencia (
+    id              BIGSERIAL   PRIMARY KEY,
+    usuario_id      BIGINT      REFERENCES aplicacion.usuario (id) ON DELETE SET NULL,
+    conversacion_id TEXT        NOT NULL,
+    conversacion    JSONB       NOT NULL,              -- [{role, contenido, estado, codigo_error, fuentes, timestamp}]
+    comentario      TEXT        NOT NULL DEFAULT '',   -- notas del técnico al escalar
+    resumen         TEXT        NOT NULL,
+    estado          TEXT        NOT NULL DEFAULT 'abierta' CHECK (estado IN ('abierta', 'en_curso', 'resuelta')),
+    causa           TEXT        NOT NULL DEFAULT '',
+    solucion        TEXT        NOT NULL DEFAULT '',
+    resuelta_por    BIGINT      REFERENCES aplicacion.usuario (id) ON DELETE SET NULL,
+    creada_en       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    actualizada_en  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    resuelta_en     TIMESTAMPTZ,
+    CHECK (estado <> 'resuelta' OR (causa <> '' AND solucion <> ''))
+);
+-- Como mucho una incidencia sin resolver por conversación
+CREATE UNIQUE INDEX IF NOT EXISTS incidencia_una_pendiente
+    ON aplicacion.incidencia (conversacion_id) WHERE estado <> 'resuelta';
+-- Responsable cuando quien la abrió se da de baja; si es nulo, la lleva su autor.
+ALTER TABLE aplicacion.incidencia
+    ADD COLUMN IF NOT EXISTS asignada_a BIGINT REFERENCES aplicacion.usuario (id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS incidencia_por_usuario ON aplicacion.incidencia (usuario_id, creada_en DESC);

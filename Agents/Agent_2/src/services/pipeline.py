@@ -225,7 +225,9 @@ class Agent2Pipeline:
         # 3, 4, 5. Inferencia y combinación de filtros
         try:
             with self._stage(metricas, "tiempo_catalogos_ms"):
-                inferred = infer_filters(texto_busqueda, backend_client=self.backend_client)
+                inferred = filtros_inferidos(
+                    infer_filters(texto_busqueda, backend_client=self.backend_client),
+                    opciones.get("inferir_filtros"))
             merged_filters = merge_filters(filtros_explicit, inferred)
             if incluir_obsoletos_opt is not None:
                 merged_filters["incluir_obsoletos"] = incluir_obsoletos_opt
@@ -621,6 +623,19 @@ class Agent2Pipeline:
         # CTR-004: sobre único {estado, evidencias, campo_ambiguo, codigo_error,
         # mensaje_error} (A2-07); las métricas viajan aparte para auditoría.
         return {**respuesta, "metricas": metricas}
+
+
+def filtros_inferidos(inferidos: Dict[str, Any], permitidos: Any) -> Dict[str, Any]:
+    """Deja solo los filtros deducidos del texto que el llamador admite (None: todos).
+
+    Un código o un componente nombrado en la pregunta no implica que la respuesta esté solo en
+    los fragmentos etiquetados con él: como filtro duro dejaba fuera manuales, boletines y casos.
+    """
+    if permitidos is None:
+        return inferidos
+    if not isinstance(permitidos, (list, tuple)) or any(not isinstance(c, str) for c in permitidos):
+        raise ValueError("inferir_filtros debe ser una lista de nombres de filtro")
+    return {campo: valor for campo, valor in inferidos.items() if campo in permitidos}
 
 
 def recuperar_evidencias(query_json: Dict[str, Any], **kwargs: Any) -> Dict[str, Any]:

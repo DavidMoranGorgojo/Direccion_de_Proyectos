@@ -28,6 +28,7 @@ class AuthResult:
     token: str | None = None
     user_id: str = ""
     error: str = ""
+    rol: str = ""
 
 
 # --------------------------------------------------------------------- backend
@@ -46,7 +47,7 @@ def _remote_login(username: str, password: str) -> AuthResult:
     if status == 200 and d.get("estado") == "autenticado" and isinstance(d.get("usuario"), dict):
         u = d["usuario"]
         name = u.get("nombre_usuario") or username
-        return AuthResult(True, name, d.get("token"), str(u.get("id", "")))
+        return AuthResult(True, name, d.get("token"), str(u.get("id", "")), rol=str(u.get("rol", "")))
     if status == 401 or d.get("estado") == "no_autenticado":
         return AuthResult(False, error=d.get("mensaje") or BAD_CREDENTIALS)
     if status == 422:
