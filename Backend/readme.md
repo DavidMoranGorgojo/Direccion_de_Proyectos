@@ -106,12 +106,12 @@ Los errores de las rutas de usuario tienen el formato `{"codigo_error", "mensaje
 | `GET /chats/{conversacion_id}?limit=N` | Agentes | servicio (solo lectura) | CTR-007 |
 | `GET /consultas/mias` | Usuario | sesión | CTR-003 |
 | `GET /consultas` | Administrador | sesión con rol `admin` | CTR-003 |
-| `GET /documentos/{codigo}?obsoleto&version` | Frontend (visor de fuentes) | sesión | — |
-| `GET /procedimientos` · `GET /procedimientos/{codigo}` | Frontend (modo guiado) | sesión | — |
-| `POST` · `GET /incidencias`, `GET /incidencias/referencias` | Frontend | sesión | — |
-| `GET` · `PATCH /incidencias/{id}` | Frontend | sesión (las que lleva; `admin`, todas) | — |
-| `GET /metricas?desde&hasta` | Frontend | sesión con rol `admin` | — |
-| `GET` · `POST /usuarios`, `POST /usuarios/{id}/baja` | Frontend | sesión con rol `admin` | — |
+| `GET /documentos/{codigo}?obsoleto&version` | Frontend (visor de fuentes) | sesión | CTR-008 |
+| `GET /procedimientos` · `GET /procedimientos/{codigo}` | Frontend (modo guiado) | sesión | CTR-008 |
+| `POST` · `GET /incidencias`, `GET /incidencias/referencias` | Frontend | sesión | CTR-008 |
+| `GET` · `PATCH /incidencias/{id}` | Frontend | sesión (las que lleva; `admin`, todas) | CTR-008 |
+| `GET /metricas?desde&hasta` | Frontend | sesión con rol `admin` | CTR-008 |
+| `GET` · `POST /usuarios`, `POST /usuarios/{id}/baja` | Frontend | sesión con rol `admin` | CTR-008 |
 | `GET /conocimiento/info` | Agentes | servicio | CTR-002 |
 | `POST /conocimiento/vectorial` | Agentes | servicio | CTR-002 |
 | `POST /conocimiento/lexica` | Agentes | servicio | CTR-002 |
@@ -169,7 +169,7 @@ apptainer exec instance://arsoft-api python -m app.usuarios_prueba --desarrollo
 - **CTR-003** `GET /consultas/mias` y `GET /consultas` (solo admin; filtros `usuario_id`, `tipo`, `estado`, `desde` y `hasta`). Guarda el `trace_id`, la pregunta, el estado, el código de error, los `chunk_id` citados, la latencia y, con el clúster, los tokens de entrada y salida de cada rol (`tokens_rapido_*` y `tokens_potente_*`; nulos si no se midieron). Llegan de Agentes en `uso_llm`, que no se devuelve al cliente.
 - **CTR-002** Las búsquedas para Agentes (`/conocimiento/*` y `/catalogos/*`) exigen el token de servicio. La vectorial espera vectores de bge-m3 de 1024 dimensiones calculados con el prefijo `query:` (la indexación usa `passage:`).
 
-## Funciones sin contrato CTR
+## Funciones complementarias (CTR-008)
 
 Los errores siguen el formato `{"codigo_error", "mensaje"}`.
 

@@ -75,7 +75,7 @@ Los errores CTR-002 usan `{"codigo", "mensaje", ...}`: 400 `peticion_invalida` (
 
 - **CTR-001:** `POST /valoracion` admite `motivo` (opcional, hasta 1000 caracteres, solo en votos negativos). Compatible hacia atrás.
 - **CTR-003:** `registro_consulta` guarda además los tokens por rol, que Agentes envía en `uso_llm` dentro de la respuesta interna de `/agentes/consulta`.
-- **Sin contrato CTR:** `/documentos`, `/procedimientos`, `/incidencias`, `/metricas` y `/usuarios`. Descritas en [`Backend/readme.md`](../Backend/readme.md).
+- **CTR-008:** recoge `/documentos`, `/procedimientos`, `/incidencias`, `/metricas` y `/usuarios`. Descritas en [`Backend/readme.md`](../Backend/readme.md).
 
 ## Estado de rutas
 
